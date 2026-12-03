@@ -877,7 +877,11 @@ final class CanvasNSView: NSView {
                 radial.update(cursor: world)
                 applyRingChoice(radial)
             } else if session.hasDragged {
-                applyStroke(activeClassification, at: session.start)
+                applyStroke(
+                    activeClassification,
+                    at: session.start,
+                    end: session.points.last ?? session.start
+                )
             } else {
                 let hit = DocumentEngine.hitTest(document, at: world, layout: schemeLayout)
                 applyClick(hit, at: world)
@@ -1169,7 +1173,7 @@ final class CanvasNSView: NSView {
         }
     }
 
-    private func applyStroke(_ classification: StrokeClassification, at point: Point2D) {
+    private func applyStroke(_ classification: StrokeClassification, at point: Point2D, end: Point2D) {
         switch classification {
         case .aromatize(let ring):
             commit(DocumentEngine.aromatize(document, ring: ring), feedback: "Aromatized ring")
@@ -1186,8 +1190,32 @@ final class CanvasNSView: NSView {
                 DocumentEngine.addRing(document, at: center, size: 6, aromatic: true),
                 feedback: "Benzene"
             )
-        case .formingLoop:
-            setFeedback("Close the loop to add a ring")
+        case .formingLoop(let center, _):
+            let target = RingRadialSession.resolveAttachment(
+                start: point,
+                end: end,
+                loopCenter: center,
+                in: document
+            )
+            let attachment: RingAttachment
+            switch target {
+            case .standalone:
+                attachment = .standalone
+            case .attached(let atom, let direction):
+                attachment = .attached(atom: atom, direction: direction)
+            case .fused(let bond):
+                attachment = .fused(bond: bond)
+            }
+            commit(
+                DocumentEngine.addRing(
+                    document,
+                    at: center,
+                    size: 6,
+                    aromatic: true,
+                    attachment: attachment
+                ),
+                feedback: "Benzene"
+            )
         case .none:
             break
         }

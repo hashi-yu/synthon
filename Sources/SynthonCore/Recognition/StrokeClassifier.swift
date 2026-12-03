@@ -273,22 +273,25 @@ public struct StrokeClassifier {
         pathLength: Double,
         winding: Double
     ) -> (center: Point2D, radius: Double)? {
-        guard points.count >= 3,
-              pathLength >= 60,
-              abs(winding) >= 3.5,
-              polygonArea(points) >= 250 else { return nil }
+        guard points.count >= 4,
+              pathLength >= 56,
+              abs(winding) >= 2.6,
+              polygonArea(points) >= 180 else { return nil }
+
+        let box = BoundingBox(points: points)
+        let boxRadius = max(box.width, box.height) / 2
+        guard boxRadius >= 10 else { return nil }
 
         let start = points[0]
         let end = points[points.count - 1]
-        let closureLimit = 32.0
+        let closureLimit = max(34.0, min(60.0, boxRadius * 0.95))
         let earlyCount = max(1, points.count / 4)
         let closes = end.distance(to: start) <= closureLimit
             || points.prefix(earlyCount).contains { end.distance(to: $0) <= closureLimit }
         guard closes || hasSelfIntersection(points) else { return nil }
 
-        let center = BoundingBox(points: points).center
+        let center = box.center
         let radius = points.map { $0.distance(to: center) }.reduce(0, +) / Double(points.count)
-        guard radius >= 10 else { return nil }
         return (center, radius)
     }
 
@@ -321,11 +324,12 @@ public struct StrokeClassifier {
     }
 
     private static func signedTurnAngle(_ points: [Point2D]) -> Double {
-        guard points.count >= 3 else { return 0 }
+        let samples = resample(points, spacing: 8)
+        guard samples.count >= 3 else { return 0 }
         var total = 0.0
-        for index in 1..<(points.count - 1) {
-            let incoming = points[index] - points[index - 1]
-            let outgoing = points[index + 1] - points[index]
+        for index in 1..<(samples.count - 1) {
+            let incoming = samples[index] - samples[index - 1]
+            let outgoing = samples[index + 1] - samples[index]
             guard incoming.length > 1e-9, outgoing.length > 1e-9 else { continue }
             total += atan2(incoming.cross(outgoing), incoming.dot(outgoing))
         }
@@ -334,11 +338,11 @@ public struct StrokeClassifier {
 
     private static func hasSelfIntersection(_ points: [Point2D]) -> Bool {
         guard points.count >= 4 else { return false }
-        let last = points.count - 1
-        for i in 0..<last {
-            guard i + 2 <= last else { continue }
-            for j in (i + 2)...last {
-                if i == 0 && j == last { continue }
+        let lastSegment = points.count - 2
+        guard lastSegment >= 2 else { return false }
+        for i in 0..<(lastSegment - 1) {
+            for j in (i + 2)...lastSegment {
+                if i == 0 && j == lastSegment { continue }
                 if Point2D.segmentIntersection(
                     points[i], points[i + 1],
                     points[j], points[j + 1]
