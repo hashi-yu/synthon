@@ -60,26 +60,46 @@ public struct StrokeClassifier {
         result.append(first)
         var current = first
 
+        var previousDirection: Point2D?
         for rawPoint in simplified.dropFirst() {
             let delta = rawPoint - current
             guard delta.length >= 8 else { continue }
-            let step = Double.pi / 6
-            let snappedAngle = (delta.angle / step).rounded() * step
-            let direction = Point2D(x: cos(snappedAngle), y: sin(snappedAngle))
-            let multiples = max(1, (delta.length / bondLength).rounded())
-            var next = current + direction * (bondLength * multiples)
 
-            if let atom = nearestAtom(to: next, in: document, within: snapRadius),
-               atom.distance(to: current) > 4 {
-                next = atom
-            } else if result.count >= 2,
-                      next.distance(to: first) <= snapRadius {
-                next = first
+            let direction: Point2D
+            if let previous = previousDirection {
+                // Prefer a 120-degree interior angle (±60° turn) over a 90-degree turn.
+                let candidates = [
+                    previous,
+                    previous.rotated(by: Double.pi / 3),
+                    previous.rotated(by: -Double.pi / 3)
+                ]
+                direction = candidates.min {
+                    Point2D.angleBetween($0, delta) < Point2D.angleBetween($1, delta)
+                } ?? previous
+            } else {
+                let step = Double.pi / 6
+                let snappedAngle = (delta.angle / step).rounded() * step
+                direction = Point2D(x: cos(snappedAngle), y: sin(snappedAngle))
             }
 
-            if next.distance(to: current) < 4 { continue }
-            result.append(next)
-            current = next
+            let unit = direction.normalized() == .zero ? Point2D(x: 1, y: 0) : direction.normalized()
+            let steps = max(1, Int((delta.length / bondLength).rounded()))
+            for _ in 0..<steps {
+                var next = current + unit * bondLength
+
+                if let atom = nearestAtom(to: next, in: document, within: snapRadius),
+                   atom.distance(to: current) > 4 {
+                    next = atom
+                } else if result.count >= 2,
+                          next.distance(to: first) <= snapRadius {
+                    next = first
+                }
+
+                guard next.distance(to: current) >= 4 else { continue }
+                result.append(next)
+                current = next
+                previousDirection = unit
+            }
         }
 
         return result
@@ -89,13 +109,30 @@ public struct StrokeClassifier {
         _ points: [Point2D],
         pathLength: Double
     ) -> (center: Point2D, radius: Double)? {
-        guard points.count >= 6,
-              pathLength >= 50,
-              points[0].distance(to: points[points.count - 1]) <= 18 else { return nil }
+        guard points.count >= 3, pathLength >= 64 else { return nil }
+        let start = points[0]
+        let end = points[points.count - 1]
+        let closureLimit = 28.0
+        let earlyCount = max(1, points.count / 4)
+        let closes = end.distance(to: start) <= closureLimit
+            || points.prefix(earlyCount).contains { end.distance(to: $0) <= closureLimit }
+        guard closes else { return nil }
+        guard polygonArea(points) >= 280 else { return nil }
         let center = BoundingBox(points: points).center
         let radius = points.map { $0.distance(to: center) }.reduce(0, +) / Double(points.count)
         guard radius >= 10 else { return nil }
         return (center, radius)
+    }
+
+    private static func polygonArea(_ points: [Point2D]) -> Double {
+        guard points.count >= 3 else { return 0 }
+        var sum = 0.0
+        var previous = points[points.count - 1]
+        for point in points {
+            sum += previous.cross(point)
+            previous = point
+        }
+        return abs(sum) / 2
     }
 
     private static func detectAromatize(
@@ -125,6 +162,14 @@ public struct StrokeClassifier {
         straightness: Double
     ) -> [BondID]? {
         guard pathLength >= 18, pathLength <= 420, straightness <= 1.5 else { return nil }
+
+        // A stroke that begins on an atom is a draw gesture, not a cut. This
+        // keeps a drag outward from a terminal atom from slicing its own bond.
+        let startsOnAtom = document.molecules.contains { molecule in
+            molecule.atomNear(points[0], within: DocumentEngine.atomHitRadius) != nil
+        }
+        guard !startsOnAtom else { return nil }
+
         let chord = points[0] - points[points.count - 1]
         guard chord.length >= 8 else { return nil }
 
@@ -134,11 +179,15 @@ public struct StrokeClassifier {
                 guard let a = molecule.worldPosition(of: bond.a),
                       let b = molecule.worldPosition(of: bond.b) else { continue }
                 let bondDirection = b - a
+                let lengthSquared = bondDirection.lengthSquared
+                guard lengthSquared > 1e-9 else { continue }
                 let angle = Point2D.angleBetween(chord, bondDirection)
                 guard angle > Double.pi / 7.2, angle < Double.pi - Double.pi / 7.2 else { continue }
 
                 let crosses = zip(points, points.dropFirst()).contains { start, end in
-                    Point2D.segmentIntersection(start, end, a, b) != nil
+                    guard let hit = Point2D.segmentIntersection(start, end, a, b) else { return false }
+                    let u = (hit - a).dot(bondDirection) / lengthSquared
+                    return u > 0.08 && u < 0.92
                 }
                 if crosses { hitBonds.append(bond.id) }
             }
@@ -162,7 +211,7 @@ public struct StrokeClassifier {
                       let b = molecule.worldPosition(of: bond.b) else { continue }
                 let bondVector = b - a
                 let angle = Point2D.angleBetween(chord, bondVector)
-                guard angle < Double.pi / 10 else { continue }
+                guard min(angle, Double.pi - angle) < Double.pi / 10 else { continue }
                 guard points.allSatisfy({
                     Point2D.pointToSegmentDistance($0, a, b) <= tolerance + 4
                 }) else { continue }

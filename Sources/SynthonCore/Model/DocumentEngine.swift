@@ -8,7 +8,7 @@ public enum RingAttachment: Hashable, Sendable {
 
 public enum DocumentEngine {
     public static let bondLength: Double = 36
-    public static let atomHitRadius: Double = 10
+    public static let atomHitRadius: Double = 12
     public static let bondHitRadius: Double = 6
     public static let defaultSnap: Double = 14
     public static let chainSnap: Double = 18
@@ -103,9 +103,9 @@ public enum DocumentEngine {
         return document
     }
 
-    public static func addStandardBond(at point: Point2D) -> Document {
+    public static func addStandardBond(_ document: Document, at point: Point2D) -> Document {
         let end = point + Point2D(x: cos(Double.pi / 6), y: -sin(Double.pi / 6)) * bondLength
-        return addBond(Document(), from: point, to: end)
+        return addBond(document, from: point, to: end)
     }
 
     public static func addChain(
@@ -132,25 +132,29 @@ public enum DocumentEngine {
         }
 
         for point in points.dropFirst() {
-            var molecule = document.molecules[moleculeIndex]
-            guard let currentWorld = molecule.worldPosition(of: currentAtom) else { break }
+            guard let currentWorld = document.molecules[moleculeIndex].worldPosition(of: currentAtom) else { break }
             if point.distance(to: currentWorld) < 4 { continue }
 
             var nextAtom: AtomID?
-            if let hit = atomHit(in: molecule, near: point, within: snapRadius), hit.atomID != currentAtom {
+            if let hit = atomHit(in: document, near: point, within: snapRadius), hit.atomID != currentAtom {
+                if hit.moleculeIndex != moleculeIndex {
+                    moleculeIndex = merge(&document, molecule: hit.moleculeIndex, into: moleculeIndex)
+                }
                 nextAtom = hit.atomID
             }
             if nextAtom == nil {
+                var molecule = document.molecules[moleculeIndex]
                 nextAtom = appendAtom(to: &molecule, world: point)
+                document.molecules[moleculeIndex] = molecule
             }
             guard let next = nextAtom else { break }
-            if molecule.bond(between: currentAtom, and: next) == nil {
-                molecule.bonds.append(Bond(a: currentAtom, b: next, order: order))
+            if document.molecules[moleculeIndex].bond(between: currentAtom, and: next) == nil {
+                document.molecules[moleculeIndex].bonds.append(Bond(a: currentAtom, b: next, order: order))
             }
-            document.molecules[moleculeIndex] = molecule
             currentAtom = next
         }
 
+        document.removeDanglingArrows()
         return document
     }
 
@@ -209,16 +213,35 @@ public enum DocumentEngine {
             let outward = outwardNormal(for: bond, in: molecule)
             let polygon = RingGeometry.fusedPolygon(a: a, b: b, size: sides, outward: outward)
             guard polygon.count == sides else { return document }
-            let newAtoms = polygon.dropFirst(2).map { appendAtom(to: &molecule, world: $0) }
+            let newAtoms = polygon.dropFirst(2).map { vertex -> AtomID in
+                if let existing = molecule.atomNear(vertex, within: chainSnap),
+                   existing.id != bond.a,
+                   existing.id != bond.b {
+                    return existing.id
+                }
+                return appendAtom(to: &molecule, world: vertex)
+            }
             var ringBondIDs: [BondID] = []
             var previous = bond.b
-            for atom in newAtoms + [bond.a] {
-                let newBond = Bond(a: previous, b: atom)
-                molecule.bonds.append(newBond)
-                ringBondIDs.append(newBond.id)
+            for atom in newAtoms + [bond.a] where atom != previous {
+                if let existingBond = molecule.bond(between: previous, and: atom) {
+                    ringBondIDs.append(existingBond.id)
+                } else {
+                    let newBond = Bond(a: previous, b: atom)
+                    molecule.bonds.append(newBond)
+                    ringBondIDs.append(newBond.id)
+                }
                 previous = atom
             }
-            if aromatic { applyAlternatingBonds(molecule: &molecule, bondIDs: ringBondIDs, startingDouble: true) }
+            if aromatic {
+                // Include the shared bond so its phase decides the new ring's
+                // alternation: bonds adjacent to a double shared bond stay single.
+                applyAlternatingBonds(
+                    molecule: &molecule,
+                    bondIDs: [bondID] + ringBondIDs,
+                    startingDouble: true
+                )
+            }
             document.molecules[index] = molecule
         }
 
@@ -247,12 +270,21 @@ public enum DocumentEngine {
         let pairs = zip(ring, ring.dropFirst() + [ring[0]])
         let bonds = pairs.compactMap { molecule.bond(between: $0.0, and: $0.1) }
         guard bonds.count == ring.count else { return document }
-        let alreadyAromatic = bonds.contains { $0.order != .single }
-        applyAlternatingBonds(
-            molecule: &molecule,
-            bondIDs: bonds.map(\.id),
-            startingDouble: !alreadyAromatic
-        )
+
+        let doubles = bonds.enumerated().filter { $0.element.order == .double }.map(\.offset)
+        let alternatingTriple = bonds.count % 2 == 0
+            && doubles.count == bonds.count / 2
+            && Set(doubles.map { $0 % 2 }).count == 1
+
+        for (index, bond) in bonds.enumerated() {
+            guard let position = molecule.bonds.firstIndex(where: { $0.id == bond.id }) else { continue }
+            if alternatingTriple {
+                molecule.bonds[position].order = .single
+            } else {
+                let parity = doubles.first.map { $0 % 2 } ?? 0
+                molecule.bonds[position].order = index % 2 == parity ? .double : .single
+            }
+        }
         return document.replacing(molecule)
     }
 
@@ -266,7 +298,10 @@ public enum DocumentEngine {
         guard let index = document.molecules.firstIndex(where: { $0.bond(bondID) != nil }),
               let position = document.molecules[index].bonds.firstIndex(where: { $0.id == bondID }) else { return document }
         var document = document
-        document.molecules[index].bonds[position].order = document.molecules[index].bonds[position].order.nextCycled
+        var bond = document.molecules[index].bonds[position]
+        bond.order = bond.order.nextCycled
+        if bond.order != .single { bond.stereo = .none }
+        document.molecules[index].bonds[position] = bond
         return document
     }
 
@@ -275,6 +310,9 @@ public enum DocumentEngine {
               let position = document.molecules[index].bonds.firstIndex(where: { $0.id == bondID }) else { return document }
         var document = document
         document.molecules[index].bonds[position].order = order
+        if order != .single {
+            document.molecules[index].bonds[position].stereo = .none
+        }
         return document
     }
 
@@ -282,7 +320,10 @@ public enum DocumentEngine {
         guard let index = document.molecules.firstIndex(where: { $0.bond(bondID) != nil }),
               let position = document.molecules[index].bonds.firstIndex(where: { $0.id == bondID }) else { return document }
         var document = document
-        document.molecules[index].bonds[position].stereo = stereo
+        var bond = document.molecules[index].bonds[position]
+        bond.stereo = stereo
+        if stereo != .none { bond.order = .single }
+        document.molecules[index].bonds[position] = bond
         return document
     }
 
@@ -387,12 +428,16 @@ public enum DocumentEngine {
         }
         let bonds = molecule.bonds.compactMap { bond -> Bond? in
             guard let a = idMap[bond.a], let b = idMap[bond.b] else { return nil }
-            return Bond(a: a, b: b, order: bond.order, stereo: bond.stereo)
+            return Bond(
+                a: a,
+                b: b,
+                order: bond.order,
+                stereo: bond.stereo,
+                lineage: bond.lineage
+            )
         }
         return Molecule(lineage: LineageID(), atoms: atoms, bonds: bonds, origin: molecule.origin)
     }
-
-    public static func clear() -> Document { Document() }
 
     private static func applyAlternatingBonds(
         molecule: inout Molecule,
@@ -408,13 +453,27 @@ public enum DocumentEngine {
 
     private static func appendAtom(
         to molecule: inout Molecule,
-        world: Point2D,
-        kind: AtomKind = .element(.C),
-        lineage: LineageID = LineageID()
+        world: Point2D
     ) -> AtomID {
-        let atom = Atom(lineage: lineage, kind: kind, localPosition: molecule.localPoint(fromWorld: world))
+        let atom = Atom(localPosition: molecule.localPoint(fromWorld: world))
         molecule.atoms.append(atom)
         return atom.id
+    }
+
+    /// Folds `otherIndex` into `targetIndex`, rebasing local coordinates so the
+    /// merged molecule keeps every atom at its current world position.
+    private static func merge(_ document: inout Document, molecule otherIndex: Int, into targetIndex: Int) -> Int {
+        guard otherIndex != targetIndex else { return targetIndex }
+        let targetOrigin = document.molecules[targetIndex].origin
+        var other = document.molecules[otherIndex]
+        let shift = other.origin - targetOrigin
+        for index in other.atoms.indices {
+            other.atoms[index].localPosition += shift
+        }
+        document.molecules[targetIndex].atoms.append(contentsOf: other.atoms)
+        document.molecules[targetIndex].bonds.append(contentsOf: other.bonds)
+        document.molecules.remove(at: otherIndex)
+        return otherIndex < targetIndex ? targetIndex - 1 : targetIndex
     }
 
     private static func atomHit(

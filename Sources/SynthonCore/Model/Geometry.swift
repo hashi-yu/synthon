@@ -35,11 +35,6 @@ public struct Point2D: Hashable, Codable, Sendable {
         return Point2D(x: x * c - y * s, y: x * s + y * c)
     }
 
-    public func projected(onto direction: Point2D) -> Point2D {
-        let unit = direction.normalized()
-        return unit * dot(unit)
-    }
-
     public static func midpoint(_ a: Point2D, _ b: Point2D) -> Point2D {
         Point2D(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
     }
@@ -158,23 +153,12 @@ public struct BoundingBox: Hashable, Codable, Sendable {
     public var midX: Double { (minX + maxX) / 2 }
     public var midY: Double { (minY + maxY) / 2 }
     public var center: Point2D { Point2D(x: midX, y: midY) }
-    public var isEmpty: Bool { width == 0 && height == 0 }
-
-    public var corners: [Point2D] {
-        [
-            Point2D(x: minX, y: minY),
-            Point2D(x: maxX, y: minY),
-            Point2D(x: maxX, y: maxY),
-            Point2D(x: minX, y: maxY)
-        ]
+    public var isFinite: Bool {
+        minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite
     }
 
     public func expanded(by amount: Double) -> BoundingBox {
         BoundingBox(minX: minX - amount, minY: minY - amount, maxX: maxX + amount, maxY: maxY + amount)
-    }
-
-    public func inset(by amount: Double) -> BoundingBox {
-        expanded(by: -amount)
     }
 
     public func union(_ other: BoundingBox) -> BoundingBox {

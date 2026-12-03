@@ -52,18 +52,6 @@ public struct Document: Codable, Hashable, Sendable {
         molecules.first { $0.bond(bondID) != nil }
     }
 
-    public func arrows(from moleculeID: MoleculeID) -> [ReactionArrow] {
-        arrows.filter { $0.source == moleculeID }
-    }
-
-    public func arrow(into moleculeID: MoleculeID) -> ReactionArrow? {
-        arrows.first { $0.product == moleculeID }
-    }
-
-    public var bounds: BoundingBox {
-        molecules.map(\.boundingBox).reduce(BoundingBox(minX: 0, minY: 0, maxX: 0, maxY: 0), { $0.union($1) })
-    }
-
     public func moleculeNear(_ point: Point2D, padding: Double = 24) -> Molecule? {
         molecules.first { $0.boundingBox.expanded(by: padding).contains(point) }
     }

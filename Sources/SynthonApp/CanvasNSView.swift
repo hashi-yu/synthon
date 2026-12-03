@@ -14,16 +14,13 @@ final class CanvasNSView: NSView {
     private var hovered: HitTarget = .empty
     private var hoveredMolecule: MoleculeID?
     private var selectedMolecule: MoleculeID?
-    private var strokePoints: [Point2D] = []
-    private var strokeStart = Point2D.zero
-    private var startedNearBond: BondID?
     private var activeClassification: StrokeClassification = .none
     private var dragBase: Document?
     private var dragStartWorld = Point2D.zero
     private var lastWorld = Point2D.zero
     private var lastPanPoint = CGPoint.zero
-    private var isDragged = false
     private var reagentPopover: NSPopover?
+    private var reagentEditBase: Document?
 
     private let hud = NSVisualEffectView()
     private let hudStack = NSStackView()
@@ -371,7 +368,9 @@ final class CanvasNSView: NSView {
     }
 
     private func drawStroke() {
-        guard !strokePoints.isEmpty else { return }
+        guard case .drawingStroke(let session) = interaction,
+              session.points.count > 1 else { return }
+        let strokePoints = session.points
         let path = NSBezierPath()
         path.move(to: NSPoint(x: strokePoints[0].x, y: strokePoints[0].y))
         for point in strokePoints.dropFirst() {
@@ -431,8 +430,19 @@ final class CanvasNSView: NSView {
             Theme.emerald.setStroke()
             outline.stroke()
         case .chain(let points):
-            Theme.cobalt.setStroke()
+            // Subtle raw trace underneath, crisp snapped ghost bonds on top.
+            Theme.cobalt.withAlphaComponent(0.22).setStroke()
+            path.lineWidth = 2.2 / zoom
             path.stroke()
+            for (start, end) in zip(points, points.dropFirst()) {
+                let ghost = NSBezierPath()
+                ghost.move(to: NSPoint(x: start.x, y: start.y))
+                ghost.line(to: NSPoint(x: end.x, y: end.y))
+                ghost.lineWidth = 2.4 / zoom
+                ghost.lineCapStyle = .round
+                Theme.cobalt.setStroke()
+                ghost.stroke()
+            }
             for point in points {
                 let dot = NSBezierPath(ovalIn: NSRect(
                     x: point.x - 2.5 / zoom,
@@ -480,7 +490,7 @@ final class CanvasNSView: NSView {
                     outward: DocumentEngine.outwardNormal(for: bond, in: molecule)
                 )
             } else {
-                polygon = RingGeometry.standalonePolygon(center: session.anchor, size: size)
+                polygon = RingGeometry.standalonePolygon(center: session.ringCenter, size: size)
             }
             let path = NSBezierPath()
             if let first = polygon.first {
@@ -507,7 +517,10 @@ final class CanvasNSView: NSView {
         Theme.cobalt.withAlphaComponent(0.45).setStroke()
         deadzone.stroke()
 
-        drawCapsule("Benzene", at: session.anchor, active: session.selected == .benzene)
+        let centerLabel = session.wheelSize.map { "\($0)-ring" } ?? "Benzene"
+        let centerActive = session.wheelSize.map { session.selected == .ring($0) }
+            ?? (session.selected == .benzene)
+        drawCapsule(centerLabel, at: session.anchor, active: centerActive)
         let radius = 64.0
         for direction in RadialDirection.allCases {
             let point = session.anchor + direction.vector.normalized() * radius
@@ -600,6 +613,7 @@ final class CanvasNSView: NSView {
         case .reactionHandle(let moleculeID):
             interaction = .draggingReactionHandle(moleculeID)
             dragBase = document
+            dragStartWorld = world
             setFeedback("Drag right, release to create the reaction")
             return
         case .reactionArrow(let arrowID):
@@ -653,7 +667,11 @@ final class CanvasNSView: NSView {
         case .bond(let bondID): context = .bond(bondID)
         default: context = .empty
         }
-        interaction = .radialFlick(RadialFlickSession(anchor: world, context: context))
+        interaction = .radialFlick(RadialFlickSession(
+            anchor: world,
+            context: context,
+            deadzoneRadius: 24 / Double(zoom)
+        ))
         hovered = hit
         hoveredMolecule = moleculeID(for: hit)
         setFeedback("Radial menu")
@@ -695,27 +713,34 @@ final class CanvasNSView: NSView {
             needsDisplay = true
 
         case .drawingStroke(var session):
-            if let last = strokePoints.last, last.distance(to: world) < 1.2 / Double(zoom) { return }
-            strokePoints.append(world)
-            isDragged = true
+            let dragThreshold = 6 / Double(zoom)
+            if !session.hasDragged {
+                guard session.start.distance(to: world) > dragThreshold else { return }
+                session.hasDragged = true
+            }
+            if let last = session.points.last,
+               last.distance(to: world) < 1.2 / Double(zoom) { return }
+            session.points.append(world)
 
             switch session.phase {
             case .tracing:
-                if strokePoints.count >= 8,
-                   let first = strokePoints.first,
-                   first.distance(to: world) <= 14,
-                   pathLength(strokePoints) > 60 {
-                    var radial = RingRadialSession(anchor: world, attachmentBond: startedNearBond)
+                let classification = StrokeClassifier.classify(session.points, in: document)
+                activeClassification = classification
+                if case .loop(let center, _) = classification {
+                    var radial = RingRadialSession(
+                        anchor: world,
+                        ringCenter: center,
+                        deadzoneRadius: 28 / Double(zoom),
+                        attachmentBond: session.startedNearBond
+                    )
                     radial.update(cursor: world)
                     session.phase = .loopRadial(radial)
-                    activeClassification = .loop(center: world, radius: 24)
-                    interaction = .drawingStroke(session)
-                    setFeedback("Ring selector · Benzene")
+                    setFeedback("Ring selector · \(radial.selected.label)")
                 } else {
-                    activeClassification = StrokeClassifier.classify(strokePoints, in: document)
-                    setFeedback(feedback(for: activeClassification))
-                    interaction = .drawingStroke(session)
+                    session.phase = .tracing(preview(for: classification))
+                    setFeedback(feedback(for: classification))
                 }
+                interaction = .drawingStroke(session)
             case .loopRadial(var radial):
                 radial.update(cursor: world)
                 session.phase = .loopRadial(radial)
@@ -740,11 +765,8 @@ final class CanvasNSView: NSView {
         lastWorld = world
         defer {
             interaction = .idle
-            strokePoints.removeAll()
             activeClassification = .none
-            startedNearBond = nil
             dragBase = nil
-            isDragged = false
             needsDisplay = true
         }
 
@@ -753,19 +775,24 @@ final class CanvasNSView: NSView {
             if case .loopRadial(var radial) = session.phase {
                 radial.update(cursor: world)
                 applyRingChoice(radial)
-            } else if isDragged {
-                applyStroke(activeClassification, at: strokeStart)
+            } else if session.hasDragged {
+                applyStroke(activeClassification, at: session.start)
             } else {
                 let hit = DocumentEngine.hitTest(document, at: world, layout: schemeLayout)
                 applyClick(hit, at: world)
             }
 
-        case .radialFlick(let session):
+        case .radialFlick(var session):
+            session.update(cursor: world)
             if let action = session.action {
                 apply(action, context: session.context, anchor: session.anchor)
             }
 
         case .draggingReactionHandle(let moleculeID):
+            guard world.x - dragStartWorld.x >= 24 / Double(zoom) else {
+                setFeedback("Reaction cancelled")
+                return
+            }
             let created = DocumentEngine.createReactionStep(document, from: moleculeID)
             if created.document != document {
                 commit(created.document, feedback: "Reaction step")
@@ -925,7 +952,7 @@ final class CanvasNSView: NSView {
                 feedback: "Atom → Ph"
             )
         case "a", "5", "6":
-            let size = key == "5" ? 5 : (key == "6" ? 6 : 6)
+            let size = key == "5" ? 5 : 6
             let aromatic = key == "a"
             var direction = molecule.worldPosition(of: atom) - molecule.centroid()
             if direction == .zero { direction = Point2D(x: 1, y: 0) }
@@ -996,13 +1023,14 @@ final class CanvasNSView: NSView {
     }
 
     private func beginStroke(_ world: Point2D) {
-        strokeStart = world
-        strokePoints = [world]
         activeClassification = .none
-        isDragged = false
         dragBase = document
-        startedNearBond = document.molecules.compactMap { $0.bondNear(world, within: 10)?.id }.first
-        interaction = .drawingStroke(StrokeSession(start: world, points: [world]))
+        let nearBond = document.molecules.compactMap { $0.bondNear(world, within: 10)?.id }.first
+        interaction = .drawingStroke(StrokeSession(
+            start: world,
+            points: [world],
+            startedNearBond: nearBond
+        ))
         setFeedback("Draw")
     }
 
@@ -1018,11 +1046,10 @@ final class CanvasNSView: NSView {
             }
         case .reactionArrow(let arrowID):
             showReagentEditor(arrowID)
-        case .reactionHandle(let moleculeID):
-            let created = DocumentEngine.createReactionStep(document, from: moleculeID)
-            commit(created.document, feedback: "Reaction step")
+        case .reactionHandle:
+            setFeedback("Drag the handle right to create a reaction")
         case .empty:
-            commit(DocumentEngine.addStandardBond(at: point), feedback: "Bond")
+            commit(DocumentEngine.addStandardBond(document, at: point), feedback: "Bond")
             selectedMolecule = nil
         }
     }
@@ -1045,9 +1072,7 @@ final class CanvasNSView: NSView {
                 feedback: "Benzene"
             )
         case .none:
-            if !isDragged {
-                applyClick(DocumentEngine.hitTest(document, at: point, layout: schemeLayout), at: point)
-            }
+            break
         }
     }
 
@@ -1064,7 +1089,7 @@ final class CanvasNSView: NSView {
         }
         let updated = DocumentEngine.addRing(
             document,
-            at: session.anchor,
+            at: session.ringCenter,
             size: size,
             aromatic: session.selected == .benzene,
             attachment: attachment
@@ -1141,23 +1166,25 @@ final class CanvasNSView: NSView {
     }
 
     private func finishMove() {
-        let laidOut = SchemeAutoLayout.layout(document).document
-        if laidOut != history.current {
-            history.commit(laidOut)
-            document = laidOut
+        let laidOut = SchemeAutoLayout.layout(document)
+        if laidOut.document != history.current {
+            history.commit(laidOut.document)
         }
-        refreshLayout()
+        document = laidOut.document
+        schemeLayout = laidOut.layout
         setFeedback("Moved")
+        needsDisplay = true
     }
 
     private func commit(_ newDocument: Document, feedback: String) {
-        guard newDocument != document else {
+        let laidOut = SchemeAutoLayout.layout(newDocument)
+        guard laidOut.document != document else {
             setFeedback(feedback)
             return
         }
-        history.commit(newDocument)
-        document = newDocument
-        refreshLayout()
+        history.commit(laidOut.document)
+        document = laidOut.document
+        schemeLayout = laidOut.layout
         setFeedback(feedback)
         needsDisplay = true
     }
@@ -1194,6 +1221,10 @@ final class CanvasNSView: NSView {
               let geometry = schemeLayout.arrows[arrowID] else { return }
         reagentPopover?.close()
 
+        // Live updates mutate the canvas so the arrow and downstream molecules
+        // follow each keystroke; a single history commit lands when the popover
+        // closes, so Undo steps over the whole edit rather than each character.
+        reagentEditBase = document
         let controller = ReagentEditorController(top: arrow.reagentTop, bottom: arrow.reagentBottom)
         controller.onChange = { [weak self] top, bottom in
             guard let self else { return }
@@ -1203,9 +1234,8 @@ final class CanvasNSView: NSView {
                 top: top,
                 bottom: bottom
             )
-            self.history.commit(updated)
             self.document = updated
-            self.refreshLayout()
+            self.schemeLayout = SchemeAutoLayout.layout(updated).layout
             self.needsDisplay = true
         }
 
@@ -1213,6 +1243,7 @@ final class CanvasNSView: NSView {
         popover.contentSize = NSSize(width: 280, height: 118)
         popover.contentViewController = controller
         popover.behavior = .transient
+        popover.delegate = self
         let midpoint = viewPoint(geometry.midpoint)
         popover.show(
             relativeTo: NSRect(x: midpoint.x - 8, y: midpoint.y - 4, width: 16, height: 8),
@@ -1279,8 +1310,15 @@ final class CanvasNSView: NSView {
         }
     }
 
-    private func pathLength(_ points: [Point2D]) -> Double {
-        zip(points, points.dropFirst()).reduce(0) { $0 + $1.0.distance(to: $1.1) }
+    private func preview(for classification: StrokeClassification) -> StrokePreview {
+        switch classification {
+        case .chain(let points): return .chain(points)
+        case .loop: return .loop([])
+        case .cut(let bonds): return .slash(bonds)
+        case .trace(let bond): return .trace(bond)
+        case .aromatize(let atoms): return .aromatize(atoms)
+        case .none: return .none
+        }
     }
 }
 
@@ -1340,5 +1378,15 @@ final class ReagentEditorController: NSViewController, NSTextFieldDelegate {
 
     func controlTextDidChange(_ obj: Notification) {
         onChange?(topField.stringValue, bottomField.stringValue)
+    }
+}
+
+extension CanvasNSView: NSPopoverDelegate {
+    func popoverDidClose(_ notification: Notification) {
+        guard let base = reagentEditBase else { return }
+        reagentEditBase = nil
+        guard document != base else { return }
+        history.commit(document)
+        setFeedback("Reagents updated")
     }
 }

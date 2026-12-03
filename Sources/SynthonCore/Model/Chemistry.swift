@@ -14,8 +14,6 @@ public enum ElementSymbol: String, CaseIterable, Codable, Hashable, Sendable {
         }
     }
 
-    public var isCarbon: Bool { self == .C }
-
     public func displayLabel(
         hydrogenCount: Int,
         neighborDirection: HorizontalDirection?,
@@ -53,11 +51,6 @@ public enum AtomKind: Codable, Hashable, Sendable {
 
     public var element: ElementSymbol? {
         if case .element(let value) = self { return value }
-        return nil
-    }
-
-    public var functionalGroup: FunctionalGroup? {
-        if case .group(let value) = self { return value }
         return nil
     }
 

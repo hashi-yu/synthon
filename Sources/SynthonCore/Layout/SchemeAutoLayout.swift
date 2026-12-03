@@ -18,7 +18,6 @@ public struct SchemeLayout: Hashable, Codable, Sendable {
 
         public var length: Double { start.distance(to: end) }
         public var midpoint: Point2D { Point2D.midpoint(start, end) }
-        public var direction: Point2D { (end - start).normalized() }
     }
 
     public var arrows: [ReactionID: SchemeLayout.ArrowGeometry]
@@ -37,23 +36,13 @@ public struct SchemeLayout: Hashable, Codable, Sendable {
         self.moleculeBounds = moleculeBounds
         self.totalBounds = totalBounds
     }
-
-    public func arrowFrame(_ geometry: ArrowGeometry, padding: Double = 28) -> BoundingBox {
-        BoundingBox(
-            minX: min(geometry.start.x, geometry.end.x) - padding,
-            minY: geometry.start.y - padding,
-            maxX: max(geometry.start.x, geometry.end.x) + padding,
-            maxY: geometry.start.y + padding
-        )
-    }
 }
 
 public struct SchemeAutoLayout {
     public static let horizontalGap: Double = 44
-    public static let minArrowLength: Double = 84
-    public static let reagentPadding: Double = 28
-    public static let characterWidth: Double = 7
-    public static let reagentFontSize: Double = 13
+    public static let minArrowLength: Double = 92
+    public static let reagentPadding: Double = 36
+    public static let characterWidth: Double = 8.5
 
     public static func textWidth(_ text: String) -> Double {
         Double(text.count) * characterWidth

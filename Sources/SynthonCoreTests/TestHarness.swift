@@ -56,11 +56,6 @@ final class TestReporter {
         if !(lhs > rhs) { throw CheckFailure("\(message()) — expected \(lhs) > \(rhs)") }
     }
 
-    func less(_ lhs: Double, _ rhs: Double, _ message: @autoclosure () -> String) throws {
-        checks += 1
-        if !(lhs < rhs) { throw CheckFailure("\(message()) — expected \(lhs) < \(rhs)") }
-    }
-
     func finish() -> Int32 {
         print("")
         print("\(passed) passed, \(failed) failed, \(checks) assertions")

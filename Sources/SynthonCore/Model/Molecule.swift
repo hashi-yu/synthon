@@ -111,6 +111,25 @@ public struct Molecule: Identifiable, Codable, Hashable, Sendable {
         return magnitude + (charge > 0 ? "+" : "−")
     }
 
+    /// Keeps the heteroatom glyph on the bond axis instead of centring the whole
+    /// multi-character label on the atom. `measure` returns the rendered width of
+    /// a string in the caller's font.
+    public func labelAxisOffset(
+        for atomID: AtomID,
+        measure: (String) -> Double
+    ) -> Double {
+        guard let atom = atom(atomID),
+              case .element(let element) = atom.kind,
+              let direction = neighborDirection(for: atomID) else { return 0 }
+        let label = displayLabel(for: atomID) + chargeLabel(for: atomID)
+        let delta = max(0, (measure(label) - measure(element.symbol)) / 2)
+        switch direction {
+        case .left: return delta
+        case .right: return -delta
+        case .none: return 0
+        }
+    }
+
     public func rings(maxLength: Int = 16) -> [[AtomID]] {
         let index = Dictionary(uniqueKeysWithValues: atoms.enumerated().map { ($1.id, $0) })
         var adjacency: [AtomID: [AtomID]] = [:]

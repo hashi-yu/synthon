@@ -17,10 +17,4 @@ public enum HitTarget: Hashable, Codable, Sendable {
         return nil
     }
 
-    public var isAtom: Bool { atomID != nil }
-    public var isBond: Bool { bondID != nil }
-    public var isEmpty: Bool {
-        if case .empty = self { return true }
-        return false
-    }
 }

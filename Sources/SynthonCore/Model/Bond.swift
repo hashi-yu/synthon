@@ -13,7 +13,6 @@ public enum BondOrder: Int, Codable, Hashable, Sendable, CaseIterable {
         }
     }
 
-    public var lineCount: Int { rawValue }
 }
 
 public enum BondStereo: String, Codable, Hashable, Sendable, CaseIterable {
@@ -26,19 +25,22 @@ public struct Bond: Identifiable, Codable, Hashable, Sendable {
     public var b: AtomID
     public var order: BondOrder
     public var stereo: BondStereo
+    public var lineage: LineageID
 
     public init(
         id: BondID = BondID(),
         a: AtomID,
         b: AtomID,
         order: BondOrder = .single,
-        stereo: BondStereo = .none
+        stereo: BondStereo = .none,
+        lineage: LineageID = LineageID()
     ) {
         self.id = id
         self.a = a
         self.b = b
         self.order = order
         self.stereo = stereo
+        self.lineage = lineage
     }
 
     public func other(than atom: AtomID) -> AtomID? {

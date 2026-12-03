@@ -19,12 +19,20 @@ public struct StrokeSession: Hashable, Sendable {
     public var points: [Point2D]
     public var phase: StrokePhase
     public var startedNearBond: BondID?
+    public var hasDragged: Bool
 
-    public init(start: Point2D, points: [Point2D] = [], phase: StrokePhase = .tracing(.none)) {
+    public init(
+        start: Point2D,
+        points: [Point2D] = [],
+        phase: StrokePhase = .tracing(.none),
+        startedNearBond: BondID? = nil,
+        hasDragged: Bool = false
+    ) {
         self.start = start
         self.points = points
         self.phase = phase
-        self.startedNearBond = nil
+        self.startedNearBond = startedNearBond
+        self.hasDragged = hasDragged
     }
 }
 

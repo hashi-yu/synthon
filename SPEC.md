@@ -1,4 +1,4 @@
-# Molecules — Phase 0 Specification
+# Synthon — Phase 0 Specification
 
 ## Goal
 Build a macOS-only native open-source chemical structure editor (Swift 5.10 + AppKit + CoreGraphics, SPM) with a toolbar-free, mouse-first drawing feel: one-stroke bond/ring drawing, loop-close radial ring selector (Benzene default), right-drag 8-way radial flick menu, ChemDraw-compatible hover hotkeys, reaction-arrow inheritance cloning, scheme Auto Layout, and ACS Document 1996 SVG/PDF export.

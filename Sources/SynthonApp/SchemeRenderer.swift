@@ -11,47 +11,52 @@ struct RenderOptions {
 
 enum SchemeRenderer {
     static let bondWidth = CGFloat(SVGExporter.strokeWidth)
-    static let doubleOffset = CGFloat(SVGExporter.doubleBondOffset)
     static let labelSize = CGFloat(SVGExporter.labelFontSize)
-    static let arrowWidth = CGFloat(SVGExporter.strokeWidth)
+
+    private struct SchemeDiffHighlight {
+        var atoms: Set<LineageID> = []
+        var bonds: Set<LineageID> = []
+        var arrows: Set<ReactionID> = []
+        var molecules: Set<MoleculeID> = []
+
+        var isEmpty: Bool { atoms.isEmpty && bonds.isEmpty }
+    }
 
     static func draw(document: Document, layout: SchemeLayout, options: RenderOptions) {
-        let affected = options.showDiff ? affectedLineages(document) : []
+        let highlight = options.showDiff ? diffHighlight(document) : SchemeDiffHighlight()
 
         if options.showDiff {
-            drawDiffHalos(document: document, affected: affected)
+            drawDiffHalos(document: document, highlight: highlight)
         }
 
         for molecule in document.molecules {
             drawBonds(in: molecule, hovered: options.hovered)
         }
         for molecule in document.molecules {
-            drawLabels(in: molecule, options: options, affected: affected)
+            drawLabels(in: molecule, options: options, highlight: highlight)
         }
         drawCompoundNumbers(document: document, layout: layout)
-        drawArrows(document: document, layout: layout, options: options)
+        drawArrows(document: document, layout: layout, options: options, highlight: highlight)
         if options.showHandles {
             drawHandles(document: document, options: options)
         }
     }
 
-    static func affectedLineages(_ document: Document) -> Set<LineageID> {
-        var affected = Set<LineageID>()
+    private static func diffHighlight(_ document: Document) -> SchemeDiffHighlight {
+        var result = SchemeDiffHighlight()
         for arrow in document.arrows {
             guard let source = document.molecule(arrow.source),
                   let product = document.molecule(arrow.product) else { continue }
             let diff = ReactionDiff.compare(source: source, product: product)
-            affected.formUnion(diff.changed)
-            affected.formUnion(diff.added)
-            affected.formUnion(diff.removed)
+            guard !diff.isEmpty else { continue }
+            result.arrows.insert(arrow.id)
+            result.molecules.insert(product.id)
+            result.atoms.formUnion(diff.added)
+            result.atoms.formUnion(diff.changed)
+            result.bonds.formUnion(diff.addedBonds)
+            result.bonds.formUnion(diff.changedBonds)
         }
-        return affected
-    }
-
-    static func arrowDiffRenamed(_ arrow: ReactionArrow, in document: Document) -> Bool {
-        guard let source = document.molecule(arrow.source),
-              let product = document.molecule(arrow.product) else { return false }
-        return !ReactionDiff.compare(source: source, product: product).isEmpty
+        return result
     }
 
     private static func drawBonds(in molecule: Molecule, hovered: HitTarget) {
@@ -68,28 +73,23 @@ enum SchemeRenderer {
 
             switch bond.stereo {
             case .wedge:
+                let points = ACSGeometry.wedgePolygon(for: bond, in: molecule)
+                guard points.count == 3 else { continue }
                 let polygon = NSBezierPath()
-                let direction = (b - a).normalized()
-                let normal = Point2D(x: -direction.y, y: direction.x)
-                let first = b + normal * 4.5
-                let second = b - normal * 4.5
-                polygon.move(to: point(a))
-                polygon.line(to: point(first))
-                polygon.line(to: point(second))
+                polygon.move(to: point(points[0]))
+                polygon.line(to: point(points[1]))
+                polygon.line(to: point(points[2]))
                 polygon.close()
                 Theme.ink.setFill()
                 polygon.fill()
 
             case .dash:
-                let direction = (b - a).normalized()
-                let normal = Point2D(x: -direction.y, y: direction.x)
-                let length = a.distance(to: b)
-                for index in 0..<6 {
-                    let t = (CGFloat(index) + 0.5) / 6
-                    let center = a + direction * (length * t)
-                    let halfWidth = 0.7 + 2.6 * t
-                    let path = linePath(center + normal * halfWidth, center - normal * halfWidth)
-                    stroke(path, color: Theme.ink, width: 1.2)
+                for segment in ACSGeometry.dashSegments(for: bond, in: molecule) {
+                    stroke(
+                        linePath(segment.start, segment.end),
+                        color: Theme.ink,
+                        width: CGFloat(segment.width)
+                    )
                 }
 
             case .none:
@@ -97,23 +97,23 @@ enum SchemeRenderer {
                 case .single:
                     stroke(linePath(a, b), color: Theme.ink, width: bondWidth)
                 case .double:
-                    stroke(linePath(a, b), color: Theme.ink, width: bondWidth)
-                    let normal = molecule.inwardNormal(for: bond.id)
-                    let direction = (b - a).normalized()
-                    let start = a + normal * doubleOffset + direction * 3
-                    let end = b + normal * doubleOffset - direction * 3
-                    stroke(linePath(start, end), color: Theme.ink, width: bondWidth)
+                    for (first, second) in ACSGeometry.doubleBondLines(for: bond, in: molecule) {
+                        stroke(linePath(first, second), color: Theme.ink, width: bondWidth)
+                    }
                 case .triple:
-                    let normal = molecule.inwardNormal(for: bond.id)
-                    stroke(linePath(a, b), color: Theme.ink, width: bondWidth)
-                    stroke(linePath(a + normal * doubleOffset, b + normal * doubleOffset), color: Theme.ink, width: bondWidth)
-                    stroke(linePath(a - normal * doubleOffset, b - normal * doubleOffset), color: Theme.ink, width: bondWidth)
+                    for (first, second) in ACSGeometry.tripleBondLines(for: bond, in: molecule) {
+                        stroke(linePath(first, second), color: Theme.ink, width: bondWidth)
+                    }
                 }
             }
         }
     }
 
-    private static func drawLabels(in molecule: Molecule, options: RenderOptions, affected: Set<LineageID>) {
+    private static func drawLabels(
+        in molecule: Molecule,
+        options: RenderOptions,
+        highlight: SchemeDiffHighlight
+    ) {
         for atom in molecule.atoms {
             let point = molecule.worldPosition(of: atom)
             if options.hovered.atomID == atom.id {
@@ -121,7 +121,7 @@ enum SchemeRenderer {
                 Theme.cobalt.withAlphaComponent(0.16).setFill()
                 halo.fill()
             }
-            if affected.contains(atom.lineage) {
+            if highlight.molecules.contains(molecule.id), highlight.atoms.contains(atom.lineage) {
                 let halo = NSBezierPath(ovalIn: NSRect(x: point.x - 10, y: point.y - 10, width: 20, height: 20))
                 Theme.emerald.withAlphaComponent(0.16).setFill()
                 halo.fill()
@@ -134,9 +134,14 @@ enum SchemeRenderer {
             if label.isEmpty { continue }
             let charge = molecule.chargeLabel(for: atom.id)
             if !charge.isEmpty { label += charge }
+
+            let font = Theme.font(size: labelSize)
+            let axisOffset = molecule.labelAxisOffset(for: atom.id) { text in
+                Double((text as NSString).size(withAttributes: [.font: font]).width)
+            }
             drawText(
                 label,
-                centeredAt: point,
+                centeredAt: Point2D(x: point.x + axisOffset, y: point.y),
                 size: labelSize,
                 color: Theme.ink,
                 background: options.labelBackground
@@ -149,35 +154,39 @@ enum SchemeRenderer {
             guard let number = layout.compoundNumbers[molecule.id],
                   let box = layout.moleculeBounds[molecule.id],
                   !molecule.atoms.isEmpty else { continue }
-            let text = NSAttributedString(
-                string: "\(number)",
-                attributes: [
-                    .font: Theme.boldFont(size: 11),
-                    .foregroundColor: Theme.slate
-                ]
+            drawText(
+                "\(number)",
+                centeredAt: Point2D(x: box.midX, y: box.maxY + 18),
+                size: 11,
+                color: Theme.slate
             )
-            text.draw(at: NSPoint(x: box.minX, y: box.minY - 18))
         }
     }
 
-    private static func drawArrows(document: Document, layout: SchemeLayout, options: RenderOptions) {
+    private static func drawArrows(
+        document: Document,
+        layout: SchemeLayout,
+        options: RenderOptions,
+        highlight: SchemeDiffHighlight
+    ) {
         for arrow in document.arrows {
             guard let geometry = layout.arrows[arrow.id] else { continue }
             let hovered = options.hovered == .reactionArrow(arrow.id)
-            let changed = options.showDiff && arrowDiffRenamed(arrow, in: document)
+            let changed = options.showDiff && highlight.arrows.contains(arrow.id)
             let color = hovered ? Theme.cobalt : (changed ? Theme.emerald : Theme.ink)
 
-            let path = linePath(geometry.start, geometry.end)
-            stroke(path, color: color, width: hovered ? 2.2 : arrowWidth)
+            stroke(
+                linePath(geometry.start, geometry.end),
+                color: color,
+                width: hovered ? 2.2 : bondWidth
+            )
 
-            let direction = geometry.direction
-            let normal = Point2D(x: -direction.y, y: direction.x)
-            let tip = geometry.end
-            let back = geometry.end - direction * 11
+            let headPoints = ACSGeometry.arrowHead(start: geometry.start, end: geometry.end)
+            guard headPoints.count == 3 else { continue }
             let head = NSBezierPath()
-            head.move(to: point(tip))
-            head.line(to: point(back + normal * 5))
-            head.line(to: point(back - normal * 5))
+            head.move(to: point(headPoints[0]))
+            head.line(to: point(headPoints[1]))
+            head.line(to: point(headPoints[2]))
             head.close()
             color.setFill()
             head.fill()
@@ -203,9 +212,9 @@ enum SchemeRenderer {
     }
 
     private static func drawHandles(document: Document, options: RenderOptions) {
-        for molecule in document.molecules where !molecule.atoms.isEmpty {
+        guard let hoveredID = options.hoveredMolecule else { return }
+        for molecule in document.molecules where molecule.id == hoveredID && !molecule.atoms.isEmpty {
             let frame = DocumentEngine.reactionHandleFrame(for: molecule)
-            let hovered = options.hoveredMolecule == molecule.id
             let rect = NSRect(
                 x: frame.minX,
                 y: frame.minY,
@@ -213,9 +222,9 @@ enum SchemeRenderer {
                 height: frame.height
             )
             let path = NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9)
-            (hovered ? Theme.cobalt.withAlphaComponent(0.14) : Theme.ink.withAlphaComponent(0.04)).setFill()
+            Theme.cobalt.withAlphaComponent(0.14).setFill()
             path.fill()
-            (hovered ? Theme.cobalt.withAlphaComponent(0.65) : Theme.ink.withAlphaComponent(0.18)).setStroke()
+            Theme.cobalt.withAlphaComponent(0.65).setStroke()
             path.lineWidth = 1
             path.stroke()
 
@@ -223,7 +232,7 @@ enum SchemeRenderer {
                 string: "→",
                 attributes: [
                     .font: Theme.font(size: 13, weight: .medium),
-                    .foregroundColor: hovered ? Theme.cobalt : Theme.ink.withAlphaComponent(0.45)
+                    .foregroundColor: Theme.cobalt
                 ]
             )
             let size = label.size()
@@ -234,14 +243,17 @@ enum SchemeRenderer {
         }
     }
 
-    private static func drawDiffHalos(document: Document, affected: Set<LineageID>) {
-        guard !affected.isEmpty else { return }
-        for molecule in document.molecules {
+    private static func drawDiffHalos(
+        document: Document,
+        highlight: SchemeDiffHighlight
+    ) {
+        guard !highlight.isEmpty else { return }
+        for molecule in document.molecules where highlight.molecules.contains(molecule.id) {
             for bond in molecule.bonds {
-                guard let first = molecule.atom(bond.a),
-                      let second = molecule.atom(bond.b),
-                      affected.contains(first.lineage),
-                      affected.contains(second.lineage),
+                let bondChanged = highlight.bonds.contains(bond.lineage)
+                let firstChanged = molecule.atom(bond.a).map { highlight.atoms.contains($0.lineage) } ?? false
+                let secondChanged = molecule.atom(bond.b).map { highlight.atoms.contains($0.lineage) } ?? false
+                guard bondChanged || (firstChanged && secondChanged),
                       let a = molecule.worldPosition(of: bond.a),
                       let b = molecule.worldPosition(of: bond.b) else { continue }
                 stroke(linePath(a, b), color: Theme.emerald.withAlphaComponent(0.28), width: 5)

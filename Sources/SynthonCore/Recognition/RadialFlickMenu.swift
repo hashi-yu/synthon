@@ -106,10 +106,10 @@ public struct RadialFlickSession: Hashable, Sendable {
     public let menu: RadialFlickMenu
     public var hovered: RadialSlice?
 
-    public init(anchor: Point2D, context: RadialContext) {
+    public init(anchor: Point2D, context: RadialContext, deadzoneRadius: Double = 24) {
         self.anchor = anchor
         self.context = context
-        self.menu = RadialFlickMenu(context: context)
+        self.menu = RadialFlickMenu(context: context, deadzoneRadius: deadzoneRadius)
         self.hovered = nil
     }
 

@@ -331,7 +331,12 @@ final class CoreBehaviorChecks {
         guard let initialArrow = initialLayout.arrows[arrowID] else {
             throw CheckFailure("initial arrow geometry missing")
         }
-        try report.close(initialArrow.length, 84, accuracy: 0.001, "minimum arrow length")
+        try report.close(
+            initialArrow.length,
+            SchemeAutoLayout.minArrowLength,
+            accuracy: 0.001,
+            "minimum arrow length"
+        )
 
         let productID = document.arrows[0].product
         guard let initialProduct = document.molecule(productID) else {
@@ -353,7 +358,7 @@ final class CoreBehaviorChecks {
         }
         try report.close(
             updatedArrow.length,
-            SchemeAutoLayout.textWidth(longReagent) + 28,
+            SchemeAutoLayout.textWidth(longReagent) + SchemeAutoLayout.reagentPadding,
             accuracy: 0.001,
             "arrow expands with reagent width"
         )

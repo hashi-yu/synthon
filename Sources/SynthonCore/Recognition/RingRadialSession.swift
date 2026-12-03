@@ -16,19 +16,6 @@ public enum RadialDirection: Int, CaseIterable, Codable, Hashable, Sendable {
         }
     }
 
-    public var label: String {
-        switch self {
-        case .nw: return "NW"
-        case .n: return "N"
-        case .ne: return "NE"
-        case .e: return "E"
-        case .se: return "SE"
-        case .s: return "S"
-        case .sw: return "SW"
-        case .w: return "W"
-        }
-    }
-
     public var ringSize: Int? {
         switch self {
         case .nw: return 3
@@ -79,24 +66,29 @@ public enum RingChoice: Hashable, Codable, Sendable {
 }
 
 public struct RingRadialSession: Hashable, Codable, Sendable {
+    /// Cursor close point that anchors the radial UI.
     public var anchor: Point2D
+    /// Geometric centre of the drawn loop, used to place a standalone ring.
+    public var ringCenter: Point2D
     public var deadzoneRadius: Double
     public var selected: RingChoice
     public var wheelSize: Int?
     public var attachmentBond: BondID?
+    private var lastDirection: RadialDirection?
 
     public init(
         anchor: Point2D,
+        ringCenter: Point2D? = nil,
         deadzoneRadius: Double = 28,
         attachmentBond: BondID? = nil
     ) {
         self.anchor = anchor
+        self.ringCenter = ringCenter ?? anchor
         self.deadzoneRadius = deadzoneRadius
         self.selected = .benzene
         self.attachmentBond = attachmentBond
+        self.lastDirection = nil
     }
-
-    public var closeCursorWorld: Point2D { anchor }
 
     public func resolve(at cursor: Point2D) -> RingChoice {
         if let direction = RadialDirection.nearest(to: cursor - anchor, deadzone: deadzoneRadius) {
@@ -109,11 +101,16 @@ public struct RingRadialSession: Hashable, Codable, Sendable {
     }
 
     public mutating func update(cursor: Point2D) {
+        let direction = RadialDirection.nearest(to: cursor - anchor, deadzone: deadzoneRadius)
+        if let direction, direction != lastDirection {
+            wheelSize = nil
+        }
+        lastDirection = direction
         selected = resolve(at: cursor)
     }
 
     public mutating func adjustWheel(by delta: Int) {
-        let base = wheelSize ?? 6
+        let base = selected.ringSize ?? 6
         wheelSize = min(16, max(3, base + delta))
         selected = .ring(wheelSize ?? base)
     }

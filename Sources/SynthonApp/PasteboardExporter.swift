@@ -7,11 +7,12 @@ enum PasteboardExporter {
     static let svgType = NSPasteboard.PasteboardType(UTType.svg.identifier)
 
     static func exportBounds(document: Document, layout: SchemeLayout) -> BoundingBox {
-        var bounds = layout.totalBounds.expanded(by: 40)
-        if bounds.width < 1 || bounds.height < 1 {
-            bounds = BoundingBox(minX: 0, minY: 0, maxX: 640, maxY: 420)
+        let bounds = layout.totalBounds
+        let hasContent = !document.molecules.isEmpty || !document.arrows.isEmpty
+        if !hasContent || !bounds.isFinite {
+            return BoundingBox(minX: 0, minY: 0, maxX: 640, maxY: 420)
         }
-        return bounds
+        return bounds.expanded(by: 40)
     }
 
     static func copy(document: Document, layout: SchemeLayout) {

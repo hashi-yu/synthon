@@ -9,9 +9,6 @@ public struct History<State> {
         current = initial
     }
 
-    public var canUndo: Bool { !undoStack.isEmpty }
-    public var canRedo: Bool { !redoStack.isEmpty }
-
     public mutating func commit(_ next: State) {
         undoStack.append(current)
         current = next
