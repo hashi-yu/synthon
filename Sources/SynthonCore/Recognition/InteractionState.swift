@@ -3,6 +3,7 @@ import Foundation
 public enum StrokePreview: Hashable, Sendable {
     case chain([Point2D])
     case loop([Point2D])
+    case formingLoop(center: Point2D, radius: Double)
     case slash([BondID])
     case trace(BondID)
     case aromatize([AtomID])
@@ -18,20 +19,17 @@ public struct StrokeSession: Hashable, Sendable {
     public var start: Point2D
     public var points: [Point2D]
     public var phase: StrokePhase
-    public var startedNearBond: BondID?
     public var hasDragged: Bool
 
     public init(
         start: Point2D,
         points: [Point2D] = [],
         phase: StrokePhase = .tracing(.none),
-        startedNearBond: BondID? = nil,
         hasDragged: Bool = false
     ) {
         self.start = start
         self.points = points
         self.phase = phase
-        self.startedNearBond = startedNearBond
         self.hasDragged = hasDragged
     }
 }

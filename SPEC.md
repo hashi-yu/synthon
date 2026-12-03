@@ -9,16 +9,28 @@ Build a macOS-only native open-source chemical structure editor (Swift 5.10 + Ap
 - Three-layer data model from day one: `MoleculeGraph` (local coordinates, branded IDs, `LineageID`, typed `AtomKind`), `ReactionDAG`, and `SchemeLayout`.
 - State transitions use explicit enums (`InteractionState`, `StrokePhase`, `StrokePreview`, `RingChoice`, `RadialContext`), never scattered boolean flags.
 
+## Stroke Engine
+- A short straight left-drag (10...58pt chord) places exactly one 36pt bond. Starting on an atom, the bond magnetizes to the nearest ideal 120-degree direction (within 20 degrees), then to a 30-degree compass step. It never runs 180 degrees colinear with an existing bond.
+- A longer straight left-drag (chord > 58pt) builds an alternating 120-degree zig-zag chain along the snapped drag axis: every bond is 36pt, every vertex turns 60 degrees, and the final vertex snaps to a nearby atom.
+- A deliberately curved drag walks the stroke in 36pt steps that must turn 60 degrees from the previous bond. It never continues straight ahead.
+- A wound stroke previews as a calm dashed `.formingLoop` ring (`Close loop for rings`) instead of flashing a cut or chain. It becomes a closed loop once winding, closure, and area all pass.
+- Loop attachment resolves in this order: start within 10pt of a bond interior fuses that bond; start within 14pt of an atom attaches the ring to that atom in the loop's direction; a closing chord that straddles a bond fuses it; otherwise the ring is standalone.
+- A cut requires a straight slash (straightness <= 1.25, deviation <= 12pt, winding < 0.9 rad) that starts outside every atom and crosses a bond interior at more than 30 degrees.
+- Clicking an atom without dragging sprouts one 36pt bond in the most open ideal 120-degree direction. A faint ghost bond previews that direction while hovering. A chain of two or more bonds shows a cobalt `Cn` count badge at its tip.
+
 ## Mouse Input Specification (MVP: Mouse-Only)
 - Left-click on bond: cycle bond order (`1 -> 2 -> 3 -> 1`).
 - Left-click on empty canvas: place standard 30-degree single bond.
+- Left-click on an existing atom: sprout one 36pt bond at the most open 120-degree direction.
 - Left-drag:
-  - Free path: continuous 120-degree magnetized carbon chain; magnetic snap to close onto nearby atoms.
+  - Short straight path: exactly one 36pt bond, magnetized to 120 degrees.
+  - Long straight path: alternating 120-degree zig-zag chain.
+  - Free curved path: 120-degree chain that follows the stroke.
   - Closed loop: the instant the loop closes, spawn a cursor-anchored radial ring selector with a 28pt center deadzone.
     - Center (release without moving): Benzene (6-membered aromatic ring).
     - Clockwise 8 directions: NW = 3, N = 4, NE = 5, E = 6, SE = 7, S = 8, SW = 9, W = Cancel.
     - Mouse wheel while selector is open: increment/decrement ring size (3..16).
-    - Loop starting on an existing bond fuses the chosen ring onto that bond.
+    - A loop starting on a bond interior fuses the chosen ring onto that bond; a loop starting on an atom attaches the ring to that atom; otherwise it is standalone.
   - Diagonal scribble inside an existing 6-membered ring: aromatize (toggle alternating double bonds).
   - Transverse slash across bond(s): red cut preview -> cleave bond(s).
   - Trace along an existing bond: increment bond order.

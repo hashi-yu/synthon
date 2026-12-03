@@ -108,6 +108,71 @@ public enum DocumentEngine {
         return addBond(document, from: point, to: end)
     }
 
+    /// The most open chemical direction around an atom: as close to the ideal
+    /// 120-degree angle as its existing bonds allow. A 180-degree colinear
+    /// sprout is never chosen. An isolated atom sprouts up-right.
+    public static func idealSproutDirection(
+        for atomID: AtomID,
+        in document: Document
+    ) -> Point2D? {
+        guard let molecule = document.molecule(containing: atomID),
+              let position = molecule.worldPosition(of: atomID) else { return nil }
+
+        let incident: [Point2D] = molecule.bonds.compactMap { bond in
+            guard bond.a == atomID || bond.b == atomID,
+                  let otherID = bond.other(than: atomID),
+                  let other = molecule.worldPosition(of: otherID) else { return nil }
+            let direction = (other - position).normalized()
+            return direction == .zero ? nil : direction
+        }
+        guard !incident.isEmpty else {
+            return Point2D(x: cos(-Double.pi / 6), y: sin(-Double.pi / 6))
+        }
+
+        var candidates: [Point2D] = (0..<12).map { index in
+            let angle = Double(index) * Double.pi / 6
+            return Point2D(x: cos(angle), y: sin(angle))
+        }
+        for direction in incident {
+            candidates.append(direction.rotated(by: 2 * Double.pi / 3))
+            candidates.append(direction.rotated(by: -2 * Double.pi / 3))
+        }
+
+        let centroid = molecule.centroid()
+        let outward = (position - centroid).normalized()
+        let ideal = 2 * Double.pi / 3
+        var best: (direction: Point2D, score: Double, outward: Double)?
+
+        for candidate in candidates {
+            let unit = candidate.normalized()
+            guard unit != .zero else { continue }
+            let largestOverlap = incident
+                .map { Point2D.angleBetween(unit, $0) }
+                .min() ?? .pi
+            guard largestOverlap >= Double.pi / 6 else { continue }
+            let score = -abs(largestOverlap - ideal)
+            let outwardDot = unit.dot(outward)
+            if let current = best {
+                if score > current.score + 1e-9
+                    || (abs(score - current.score) <= 1e-9 && outwardDot > current.outward + 1e-9) {
+                    best = (unit, score, outwardDot)
+                }
+            } else {
+                best = (unit, score, outwardDot)
+            }
+        }
+        return best?.direction
+    }
+
+    public static func sproutBond(_ document: Document, atom atomID: AtomID) -> Document {
+        guard let molecule = document.molecule(containing: atomID),
+              let start = molecule.worldPosition(of: atomID),
+              let direction = idealSproutDirection(for: atomID, in: document) else {
+            return document
+        }
+        return addBond(document, from: start, to: start + direction * bondLength)
+    }
+
     public static func addChain(
         _ document: Document,
         points: [Point2D],

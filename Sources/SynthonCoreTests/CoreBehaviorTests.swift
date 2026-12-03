@@ -68,6 +68,21 @@ final class CoreBehaviorChecks {
         report.run("stereo edits enforce single bonds and order edits clear stereo") {
             try self.stereoAndOrderRules()
         }
+        report.run("short straight drags make exactly one bond") {
+            try self.shortDragsMakeOneBond()
+        }
+        report.run("long straight drag makes an alternating 120-degree zig-zag") {
+            try self.longDragZigzag()
+        }
+        report.run("curving arc over a bond previews a forming loop, never a cut") {
+            try self.curvingArcFormsLoop()
+        }
+        report.run("closing a loop on an atom attaches a ring to that atom") {
+            try self.loopAttachesToAtom()
+        }
+        report.run("clicking an atom sprouts one bond at the ideal 120-degree direction") {
+            try self.atomClickSproutsIdealBond()
+        }
         return report.finish()
     }
 
@@ -767,6 +782,235 @@ final class CoreBehaviorChecks {
         let wedgeBond = shape.bonds[3]
         let polygon = ACSGeometry.wedgePolygon(for: wedgeBond, in: shape)
         try report.equal(polygon.first, shape.worldPosition(of: central.id), "wedge tip sits on the chiral atom")
+    }
+
+    private func shortDragsMakeOneBond() throws {
+        for chord in [45.0, 55.0] {
+            let start = Point2D(x: 100, y: 100)
+            let stroke = [start, Point2D(x: 100 + chord, y: 100)]
+            guard case .chain(let points) = StrokeClassifier.classify(stroke, in: Document()) else {
+                throw CheckFailure("expected a chain for a \(chord)pt drag")
+            }
+            try report.equal(points.count, 2, "one bond for a \(chord)pt drag")
+            try report.close(
+                points[0].distance(to: points[1]),
+                36,
+                accuracy: 0.001,
+                "fixed bond length for a \(chord)pt drag"
+            )
+            try report.close(points[0].x, start.x, accuracy: 0.001, "start x preserved")
+            try report.close(points[0].y, start.y, accuracy: 0.001, "start y preserved")
+        }
+
+        let chain = DocumentEngine.addChain(
+            Document(),
+            points: [Point2D(x: 0, y: 0), Point2D(x: 36, y: 0)]
+        )
+        guard let molecule = chain.molecules.first,
+              let terminal = molecule.atoms.first(where: {
+                  molecule.worldPosition(of: $0).distance(to: Point2D(x: 36, y: 0)) < 0.5
+              }),
+              let terminalPosition = molecule.worldPosition(of: terminal.id),
+              let neighbor = molecule.neighbors(of: terminal.id).first,
+              let neighborPosition = molecule.worldPosition(of: neighbor) else {
+            throw CheckFailure("terminal chain atom missing")
+        }
+        let outward = [terminalPosition, terminalPosition + Point2D(x: 55, y: 0)]
+        guard case .chain(let single) = StrokeClassifier.classify(outward, in: chain) else {
+            throw CheckFailure("expected a single bond from the terminal atom")
+        }
+        try report.equal(single.count, 2, "terminal drag makes one bond")
+        let firstBond = (neighborPosition - terminalPosition).normalized()
+        let newBond = (single[1] - single[0]).normalized()
+        let angle = Point2D.angleBetween(firstBond, newBond) * 180 / .pi
+        try report.check(angle > 90, "single bond never runs 180 degrees colinear (got \(angle))")
+    }
+
+    private func longDragZigzag() throws {
+        let stroke = [Point2D(x: 0, y: 0), Point2D(x: 130, y: 0)]
+        guard case .chain(let points) = StrokeClassifier.classify(stroke, in: Document()) else {
+            throw CheckFailure("expected a chain for a 130pt drag")
+        }
+        try report.equal(points.count, 5, "130pt drag builds four bonds")
+        for index in 1..<(points.count - 1) {
+            let incoming = points[index] - points[index - 1]
+            let outgoing = points[index + 1] - points[index]
+            let turn = Point2D.angleBetween(incoming, outgoing) * 180 / .pi
+            try report.close(turn, 60, accuracy: 0.5, "120-degree interior angle at vertex \(index)")
+            try report.check(turn > 30, "adjacent bonds are never colinear")
+        }
+        for index in 0..<(points.count - 1) {
+            let segment = points[index + 1] - points[index]
+            try report.close(segment.length, 36, accuracy: 0.001, "bond \(index) length")
+            let fromAxis = Point2D.angleBetween(segment, Point2D(x: 1, y: 0)) * 180 / .pi
+            try report.close(fromAxis, 30, accuracy: 0.5, "bond \(index) alternates 30 degrees off axis")
+        }
+    }
+
+    private func curvingArcFormsLoop() throws {
+        let line = [Point2D(x: 0, y: 0), Point2D(x: 36, y: 0), Point2D(x: 72, y: 0), Point2D(x: 108, y: 0)]
+        let document = DocumentEngine.addChain(Document(), points: line)
+
+        let center = Point2D(x: 54, y: 0)
+        let radius = 50.0
+        var arc: [Point2D] = []
+        for step in 0...40 {
+            let angle = -Double.pi / 2 + Double.pi * Double(step) / 40
+            arc.append(center + Point2D(x: cos(angle), y: sin(angle)) * radius)
+        }
+
+        switch StrokeClassifier.classify(arc, in: document) {
+        case .formingLoop:
+            try report.check(true, "half circle previews a forming loop")
+        case .cut(let bonds):
+            throw CheckFailure("curved arc flashed a cut over \(bonds.count) bond(s)")
+        case .chain:
+            throw CheckFailure("curved arc classified as a chain")
+        default:
+            throw CheckFailure("expected .formingLoop")
+        }
+    }
+
+    private func loopAttachesToAtom() throws {
+        let document = DocumentEngine.addChain(
+            Document(),
+            points: [Point2D(x: 0, y: 0), Point2D(x: 36, y: 0)]
+        )
+        guard let molecule = document.molecules.first,
+              let anchor = molecule.atoms.first(where: {
+                  molecule.worldPosition(of: $0).distance(to: Point2D(x: 0, y: 0)) < 0.5
+              }) else {
+            throw CheckFailure("anchor atom missing")
+        }
+
+        let center = Point2D(x: -36, y: 0)
+        var stroke: [Point2D] = []
+        for step in 0...72 {
+            let angle = 2 * Double.pi * Double(step) / 72
+            stroke.append(center + Point2D(x: cos(angle), y: sin(angle)) * 36)
+        }
+
+        guard case .loop(let loopCenter, _) = StrokeClassifier.classify(stroke, in: document) else {
+            throw CheckFailure("expected a closed loop")
+        }
+        let target = RingRadialSession.resolveAttachment(
+            start: stroke[0],
+            end: stroke[stroke.count - 1],
+            loopCenter: loopCenter,
+            in: document
+        )
+        guard case .attached(let attachedAtom, let direction) = target else {
+            throw CheckFailure("loop should attach to the starting atom")
+        }
+        try report.equal(attachedAtom, anchor.id, "attached to the starting atom")
+        try report.close(direction.x, -1, accuracy: 0.01, "ring points toward the loop")
+        try report.close(direction.y, 0, accuracy: 0.01, "ring points toward the loop")
+
+        let updated = DocumentEngine.addRing(
+            document,
+            at: loopCenter,
+            size: 6,
+            aromatic: true,
+            attachment: .attached(atom: anchor.id, direction: direction)
+        )
+        try report.equal(updated.molecules.count, 1, "ring stays in one connected molecule")
+        guard let grown = updated.molecules.first else {
+            throw CheckFailure("molecule missing after ring attach")
+        }
+        try report.equal(grown.atoms.count, molecule.atoms.count + 6, "ring adds six atoms")
+        try report.equal(grown.sixMemberedRings().count, 1, "attached ring is a six-membered ring")
+        try report.equal(grown.degree(of: anchor.id), 2, "anchor gains exactly one ring bond")
+    }
+
+    private func atomClickSproutsIdealBond() throws {
+        let ringDocument = DocumentEngine.addRing(Document(), at: .zero, size: 6, aromatic: true)
+        guard let ringMolecule = ringDocument.molecules.first,
+              let vertex = ringMolecule.atoms.first else {
+            throw CheckFailure("benzene vertex missing")
+        }
+        guard let vertexPosition = ringMolecule.worldPosition(of: vertex.id) else {
+            throw CheckFailure("benzene vertex position missing")
+        }
+        guard let ringDirection = DocumentEngine.idealSproutDirection(for: vertex.id, in: ringDocument) else {
+            throw CheckFailure("benzene sprout direction missing")
+        }
+        let outward = (vertexPosition - ringMolecule.centroid()).normalized()
+        try report.close(
+            Point2D.angleBetween(ringDirection, outward) * 180 / .pi,
+            0,
+            accuracy: 0.5,
+            "benzene vertex sprouts along its outward bisector"
+        )
+        for neighbor in ringMolecule.neighbors(of: vertex.id) {
+            guard let other = ringMolecule.worldPosition(of: neighbor) else { continue }
+            let bondDirection = (other - vertexPosition).normalized()
+            try report.close(
+                Point2D.angleBetween(ringDirection, bondDirection) * 180 / .pi,
+                120,
+                accuracy: 0.5,
+                "benzene sprout is 120 degrees from every incident bond"
+            )
+        }
+
+        let oldIDs = Set(ringMolecule.atoms.map(\.id))
+        let sprouted = DocumentEngine.sproutBond(ringDocument, atom: vertex.id)
+        guard let sproutedMolecule = sprouted.molecules.first,
+              let newAtom = sproutedMolecule.atoms.first(where: { !oldIDs.contains($0.id) }) else {
+            throw CheckFailure("sprouted atom missing")
+        }
+        try report.equal(sproutedMolecule.atoms.count, oldIDs.count + 1, "one atom sprouted")
+        guard let newAtomPosition = sproutedMolecule.worldPosition(of: newAtom.id) else {
+            throw CheckFailure("sprouted atom position missing")
+        }
+        try report.close(
+            newAtomPosition.distance(to: vertexPosition),
+            36,
+            accuracy: 0.01,
+            "sprouted bond is 36pt"
+        )
+
+        let chainDocument = DocumentEngine.addChain(
+            Document(),
+            points: [Point2D(x: 0, y: 0), Point2D(x: 36, y: 0)]
+        )
+        guard let chain = chainDocument.molecules.first,
+              let terminal = chain.atoms.first(where: {
+                  chain.worldPosition(of: $0).distance(to: Point2D(x: 36, y: 0)) < 0.5
+              }),
+              let neighbor = chain.neighbors(of: terminal.id).first else {
+            throw CheckFailure("terminal chain atom missing")
+        }
+        guard let terminalPosition = chain.worldPosition(of: terminal.id) else {
+            throw CheckFailure("terminal position missing")
+        }
+        guard let neighborPosition = chain.worldPosition(of: neighbor) else {
+            throw CheckFailure("neighbor position missing")
+        }
+        guard let chainDirection = DocumentEngine.idealSproutDirection(for: terminal.id, in: chainDocument) else {
+            throw CheckFailure("terminal sprout direction missing")
+        }
+        try report.close(
+            Point2D.angleBetween(chainDirection, (neighborPosition - terminalPosition).normalized()) * 180 / .pi,
+            120,
+            accuracy: 0.5,
+            "terminal atom sprouts at 120 degrees to its bond"
+        )
+        let chainOldIDs = Set(chain.atoms.map(\.id))
+        let chainSprouted = DocumentEngine.sproutBond(chainDocument, atom: terminal.id)
+        guard let chainSproutedMolecule = chainSprouted.molecules.first,
+              let chainNewAtom = chainSproutedMolecule.atoms.first(where: { !chainOldIDs.contains($0.id) }) else {
+            throw CheckFailure("terminal sprouted atom missing")
+        }
+        try report.equal(chainSproutedMolecule.atoms.count, chainOldIDs.count + 1, "terminal sprouts one atom")
+        guard let chainNewPosition = chainSproutedMolecule.worldPosition(of: chainNewAtom.id) else {
+            throw CheckFailure("terminal sprout position missing")
+        }
+        try report.close(
+            chainNewPosition.distance(to: terminalPosition),
+            36,
+            accuracy: 0.01,
+            "terminal sprout is 36pt"
+        )
     }
 
     private func ringBonds(_ molecule: Molecule, _ ring: [AtomID]) -> [Bond] {

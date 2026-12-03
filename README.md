@@ -28,8 +28,9 @@ Command Line Tools on macOS do not ship XCTest, so the behavioral suite is an ex
 
 - Click a bond: cycle `1 → 2 → 3 → 1`.
 - Click empty canvas: place a standard 30° bond.
-- Drag: draw a magnetized carbon chain. Close a loop to open the cursor-anchored ring selector.
-- Ring selector: release in the center for benzene, pull clockwise for `3` through `9`, pull west to cancel, scroll to resize `3...16`.
+- Click an atom: sprout one 36pt bond at the most open 120° direction.
+- Drag: a short straight drag places one bond, a long straight drag builds a 120° zig-zag chain, and a curved drag follows the stroke in 120° steps. Close a loop to open the cursor-anchored ring selector.
+- Ring selector: release in the center for benzene, pull clockwise for `3` through `9`, pull west to cancel, scroll to resize `3...16`. Starting on a bond fuses the ring; starting on an atom attaches it to that atom.
 - Scribble inside a six-ring: toggle aromatic bonds.
 - Slash across a bond: cut it and split disconnected components.
 - Trace along a bond: cycle bond order.

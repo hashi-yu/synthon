@@ -14,6 +14,7 @@ final class CanvasNSView: NSView {
     private var hovered: HitTarget = .empty
     private var hoveredMolecule: MoleculeID?
     private var selectedMolecule: MoleculeID?
+    private var selectedAtom: AtomID?
     private var activeClassification: StrokeClassification = .none
     private var dragBase: Document?
     private var dragStartWorld = Point2D.zero
@@ -134,7 +135,8 @@ final class CanvasNSView: NSView {
         addSubview(cheatView)
 
         cheatLabel.stringValue = """
-        Click bond: cycle order   ·   Click canvas: 30° bond   ·   Drag: chain / close a loop for the ring selector
+        Click bond: cycle order   ·   Click atom: sprout 120° bond   ·   Click canvas: 30° bond
+        Drag: one bond / 120° zig-zag chain / close a loop for the ring selector
         Scribble inside a ring: aromatize   ·   Slash a bond: cut   ·   Trace a bond: cycle order
         Right-drag: radial flick menu   ·   Wheel: zoom / ring size   ·   Space-drag or middle-drag: pan
         Cmd-drag: move molecule (or atom)   ·   Hover + c o n s f l b p a 5 6 1 2 3 w d Delete
@@ -271,6 +273,7 @@ final class CanvasNSView: NSView {
         )
         drawSelectionOutline()
         drawReactionDrag()
+        drawHoverSprout()
         drawStroke()
         drawRadial()
 
@@ -367,6 +370,34 @@ final class CanvasNSView: NSView {
         head.fill()
     }
 
+    private func drawHoverSprout() {
+        guard case .idle = interaction,
+              case .atom(let atomID) = hovered,
+              let molecule = document.molecule(containing: atomID),
+              let start = molecule.worldPosition(of: atomID),
+              let direction = DocumentEngine.idealSproutDirection(for: atomID, in: document) else {
+            return
+        }
+        let end = start + direction * DocumentEngine.bondLength
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: start.x, y: start.y))
+        path.line(to: NSPoint(x: end.x, y: end.y))
+        path.lineWidth = 1.5 / zoom
+        path.lineCapStyle = .round
+        path.setLineDash([4 / zoom, 4 / zoom], count: 2, phase: 0)
+        Theme.cobalt.withAlphaComponent(0.35).setStroke()
+        path.stroke()
+
+        let dot = NSBezierPath(ovalIn: NSRect(
+            x: end.x - 2.6 / zoom,
+            y: end.y - 2.6 / zoom,
+            width: 5.2 / zoom,
+            height: 5.2 / zoom
+        ))
+        Theme.cobalt.withAlphaComponent(0.45).setFill()
+        dot.fill()
+    }
+
     private func drawStroke() {
         guard case .drawingStroke(let session) = interaction,
               session.points.count > 1 else { return }
@@ -453,6 +484,26 @@ final class CanvasNSView: NSView {
                 Theme.cobalt.setFill()
                 dot.fill()
             }
+            if points.count >= 3, let tip = points.last {
+                let previous = points[points.count - 2]
+                let direction = (tip - previous).normalized()
+                let normal = Point2D(x: -direction.y, y: direction.x)
+                let badge = tip + normal * (16 / zoom)
+                drawCapsule("C\(points.count)", at: badge, active: true)
+            }
+        case .formingLoop(let center, let radius):
+            Theme.cobalt.withAlphaComponent(0.18).setStroke()
+            path.stroke()
+            let ring = NSBezierPath(ovalIn: NSRect(
+                x: center.x - radius,
+                y: center.y - radius,
+                width: radius * 2,
+                height: radius * 2
+            ))
+            ring.lineWidth = 2 / zoom
+            ring.setLineDash([7 / zoom, 5 / zoom], count: 2, phase: 0)
+            Theme.cobalt.withAlphaComponent(0.8).setStroke()
+            ring.stroke()
         case .loop:
             Theme.cobalt.setStroke()
             path.stroke()
@@ -478,22 +529,38 @@ final class CanvasNSView: NSView {
     private func drawRingRadial(_ session: RingRadialSession) {
         if let size = session.selected.ringSize {
             let polygon: [Point2D]
-            if let bondID = session.attachmentBond,
-               let molecule = document.molecule(containing: bondID),
-               let bond = molecule.bond(bondID),
-               let a = molecule.worldPosition(of: bond.a),
-               let b = molecule.worldPosition(of: bond.b) {
-                polygon = RingGeometry.fusedPolygon(
-                    a: a,
-                    b: b,
-                    size: size,
-                    outward: DocumentEngine.outwardNormal(for: bond, in: molecule)
-                )
-            } else {
+            switch session.attachment {
+            case .fused(let bondID):
+                if let molecule = document.molecule(containing: bondID),
+                   let bond = molecule.bond(bondID),
+                   let a = molecule.worldPosition(of: bond.a),
+                   let b = molecule.worldPosition(of: bond.b) {
+                    polygon = RingGeometry.fusedPolygon(
+                        a: a,
+                        b: b,
+                        size: size,
+                        outward: DocumentEngine.outwardNormal(for: bond, in: molecule)
+                    )
+                } else {
+                    polygon = []
+                }
+            case .attached(let atomID, let direction):
+                if let molecule = document.molecule(containing: atomID),
+                   let anchor = molecule.worldPosition(of: atomID) {
+                    polygon = RingGeometry.attachedPolygon(
+                        anchor: anchor,
+                        direction: direction,
+                        size: size
+                    )
+                } else {
+                    polygon = []
+                }
+            case .standalone:
                 polygon = RingGeometry.standalonePolygon(center: session.ringCenter, size: size)
             }
-            let path = NSBezierPath()
+
             if let first = polygon.first {
+                let path = NSBezierPath()
                 path.move(to: NSPoint(x: first.x, y: first.y))
                 for point in polygon.dropFirst() {
                     path.line(to: NSPoint(x: point.x, y: point.y))
@@ -503,6 +570,9 @@ final class CanvasNSView: NSView {
                 path.setLineDash([6 / zoom, 4 / zoom], count: 2, phase: 0)
                 Theme.cobalt.withAlphaComponent(0.85).setStroke()
                 path.stroke()
+                if session.selected == .benzene {
+                    drawGhostDoubleBonds(polygon)
+                }
             }
         }
 
@@ -527,6 +597,31 @@ final class CanvasNSView: NSView {
             let expected: RingChoice = direction == .w ? .cancel : .ring(direction.ringSize ?? 6)
             let label = direction == .w ? "Cancel" : "\(direction.ringSize ?? 6)"
             drawCapsule(label, at: point, active: session.selected == expected)
+        }
+    }
+
+    private func drawGhostDoubleBonds(_ polygon: [Point2D]) {
+        guard polygon.count >= 6 else { return }
+        let center = Point2D.centroid(of: polygon)
+        for index in stride(from: 0, to: polygon.count, by: 2) {
+            let a = polygon[index]
+            let b = polygon[(index + 1) % polygon.count]
+            let midpoint = Point2D.midpoint(a, b)
+            let inward = (center - midpoint).normalized()
+            guard inward != .zero else { continue }
+            let offset = 4.2
+            let first = a + inward * offset
+            let second = b + inward * offset
+            let direction = (second - first).normalized()
+            let trimmedStart = first + direction * 3
+            let trimmedEnd = second - direction * 3
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: trimmedStart.x, y: trimmedStart.y))
+            path.line(to: NSPoint(x: trimmedEnd.x, y: trimmedEnd.y))
+            path.lineWidth = 1.5 / zoom
+            path.setLineDash([5 / zoom, 3 / zoom], count: 2, phase: 0)
+            Theme.cobalt.withAlphaComponent(0.65).setStroke()
+            path.stroke()
         }
     }
 
@@ -727,11 +822,17 @@ final class CanvasNSView: NSView {
                 let classification = StrokeClassifier.classify(session.points, in: document)
                 activeClassification = classification
                 if case .loop(let center, _) = classification {
+                    let attachment = RingRadialSession.resolveAttachment(
+                        start: session.start,
+                        end: world,
+                        loopCenter: center,
+                        in: document
+                    )
                     var radial = RingRadialSession(
                         anchor: world,
                         ringCenter: center,
                         deadzoneRadius: 28 / Double(zoom),
-                        attachmentBond: session.startedNearBond
+                        attachment: attachment
                     )
                     radial.update(cursor: world)
                     session.phase = .loopRadial(radial)
@@ -819,6 +920,9 @@ final class CanvasNSView: NSView {
         let world = worldPoint(event)
         lastWorld = world
         let hit = DocumentEngine.hitTest(document, at: world, layout: schemeLayout)
+        if case .atom(let atomID) = hit {
+            selectedAtom = atomID
+        }
         if hit != hovered {
             hovered = hit
             hoveredMolecule = moleculeID(for: hit)
@@ -884,7 +988,11 @@ final class CanvasNSView: NSView {
             case .bond(let bondID):
                 handleBondKey("\u{7f}", bondID: bondID)
             default:
-                setFeedback("Hover an atom or bond to delete")
+                if let selectedAtom {
+                    handleAtomKey("\u{7f}", atomID: selectedAtom)
+                } else {
+                    setFeedback("Hover an atom or bond to delete")
+                }
             }
             return
         }
@@ -904,7 +1012,11 @@ final class CanvasNSView: NSView {
         case .bond(let bondID):
             handleBondKey(characters, bondID: bondID)
         default:
-            setFeedback("Hover an atom or bond, then press a key")
+            if let selectedAtom {
+                handleAtomKey(characters, atomID: selectedAtom)
+            } else {
+                setFeedback("Hover an atom or bond, then press a key")
+            }
         }
     }
 
@@ -1025,11 +1137,9 @@ final class CanvasNSView: NSView {
     private func beginStroke(_ world: Point2D) {
         activeClassification = .none
         dragBase = document
-        let nearBond = document.molecules.compactMap { $0.bondNear(world, within: 10)?.id }.first
         interaction = .drawingStroke(StrokeSession(
             start: world,
-            points: [world],
-            startedNearBond: nearBond
+            points: [world]
         ))
         setFeedback("Draw")
     }
@@ -1041,8 +1151,12 @@ final class CanvasNSView: NSView {
         case .atom(let atomID):
             if let molecule = document.molecule(containing: atomID) {
                 selectedMolecule = molecule.id
+                selectedAtom = atomID
                 needsDisplay = true
-                setFeedback("Atom selected · press an element key")
+                commit(
+                    DocumentEngine.sproutBond(document, atom: atomID),
+                    feedback: "Bond · press an element key"
+                )
             }
         case .reactionArrow(let arrowID):
             showReagentEditor(arrowID)
@@ -1051,6 +1165,7 @@ final class CanvasNSView: NSView {
         case .empty:
             commit(DocumentEngine.addStandardBond(document, at: point), feedback: "Bond")
             selectedMolecule = nil
+            selectedAtom = nil
         }
     }
 
@@ -1071,6 +1186,8 @@ final class CanvasNSView: NSView {
                 DocumentEngine.addRing(document, at: center, size: 6, aromatic: true),
                 feedback: "Benzene"
             )
+        case .formingLoop:
+            setFeedback("Close the loop to add a ring")
         case .none:
             break
         }
@@ -1082,9 +1199,12 @@ final class CanvasNSView: NSView {
             return
         }
         let attachment: RingAttachment
-        if let bondID = session.attachmentBond {
+        switch session.attachment {
+        case .fused(let bondID):
             attachment = .fused(bond: bondID)
-        } else {
+        case .attached(let atomID, let direction):
+            attachment = .attached(atom: atomID, direction: direction)
+        case .standalone:
             attachment = .standalone
         }
         let updated = DocumentEngine.addRing(
@@ -1287,7 +1407,7 @@ final class CanvasNSView: NSView {
     private func hoverDescription(_ hit: HitTarget) -> String {
         switch hit {
         case .atom:
-            return "Atom · c o n s f l b p a 5 6 Delete"
+            return "Atom · click sprouts a bond · c o n s f l b p a 5 6 Delete"
         case .bond:
             return "Bond · 1 2 3 w d a 5 6 Delete"
         case .reactionHandle:
@@ -1303,6 +1423,7 @@ final class CanvasNSView: NSView {
         switch classification {
         case .chain: return "Chain"
         case .loop: return "Closed loop · release for the ring selector"
+        case .formingLoop: return "Close loop for rings"
         case .cut(let bonds): return "Cut \(bonds.count) bond(s)"
         case .trace: return "Trace bond · cycle order"
         case .aromatize: return "Aromatize ring"
@@ -1314,6 +1435,7 @@ final class CanvasNSView: NSView {
         switch classification {
         case .chain(let points): return .chain(points)
         case .loop: return .loop([])
+        case .formingLoop(let center, let radius): return .formingLoop(center: center, radius: radius)
         case .cut(let bonds): return .slash(bonds)
         case .trace(let bond): return .trace(bond)
         case .aromatize(let atoms): return .aromatize(atoms)
