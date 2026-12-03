@@ -83,6 +83,15 @@ final class CoreBehaviorChecks {
         report.run("clicking an atom sprouts one bond at the ideal 120-degree direction") {
             try self.atomClickSproutsIdealBond()
         }
+        report.run("rough benzene circle with a start bounce and 42pt gap classifies as a loop") {
+            try self.roughBenzeneCircleCloses()
+        }
+        report.run("self-intersecting loop crossing near the end segment classifies as a loop") {
+            try self.selfIntersectingLoopNearEnd()
+        }
+        report.run("open 240-degree arc previews a forming loop instead of crashing") {
+            try self.openArcPreviewsFormingLoop()
+        }
         return report.finish()
     }
 
@@ -1011,6 +1020,80 @@ final class CoreBehaviorChecks {
             accuracy: 0.01,
             "terminal sprout is 36pt"
         )
+    }
+
+    private func roughBenzeneCircleCloses() throws {
+        let center = Point2D(x: 200, y: 200)
+        let radius = 55.0
+        let gap = 42.0
+        let gapAngle = 2 * asin(gap / (2 * radius))
+        let sweep = 2 * Double.pi - gapAngle
+        let steps = 96
+
+        var stroke: [Point2D] = [center + Point2D(x: radius, y: 0)]
+        // A real mouse leaves a 1-2px bounce at the start of the stroke.
+        stroke.append(center + Point2D(x: radius - 1.5, y: 1.0))
+        stroke.append(center + Point2D(x: radius - 0.5, y: 2.0))
+        for step in 1...steps {
+            let angle = sweep * Double(step) / Double(steps)
+            stroke.append(center + Point2D(x: cos(angle), y: sin(angle)) * radius)
+        }
+
+        let gapDistance = stroke[0].distance(to: stroke[stroke.count - 1])
+        try report.close(gapDistance, gap, accuracy: 1.0, "rough circle ends about 42pt short")
+
+        switch StrokeClassifier.classify(stroke, in: Document()) {
+        case .loop:
+            try report.check(true, "rough nearly-closed circle is a loop")
+        case .formingLoop:
+            try report.check(false, "42pt gap on a 55pt circle must close, not stay forming")
+        default:
+            try report.check(false, "expected .loop for a rough benzene circle")
+        }
+    }
+
+    private func selfIntersectingLoopNearEnd() throws {
+        var stroke: [Point2D] = []
+        for step in 0...35 {
+            let angle = 10 * Double.pi / 180 * Double(step)
+            stroke.append(Point2D(x: cos(angle), y: sin(angle)) * 40)
+        }
+        // The last segment sweeps back across the stroke's second segment.
+        stroke.append(Point2D(x: 20, y: 25))
+        stroke.append(Point2D(x: 100, y: -35))
+
+        switch StrokeClassifier.classify(stroke, in: Document()) {
+        case .loop:
+            try report.check(true, "self-intersecting loop near the end is a loop")
+        default:
+            try report.check(false, "expected .loop for a self-intersecting loop")
+        }
+    }
+
+    private func openArcPreviewsFormingLoop() throws {
+        let center = Point2D(x: 100, y: 100)
+        let radius = 30.0
+        var stroke: [Point2D] = []
+        for step in 0...48 {
+            let angle = 4 * Double.pi / 3 * Double(step) / 48
+            stroke.append(center + Point2D(x: cos(angle), y: sin(angle)) * radius)
+        }
+
+        try report.close(
+            stroke[0].distance(to: stroke[stroke.count - 1]),
+            51.96,
+            accuracy: 0.5,
+            "240-degree arc is still open"
+        )
+
+        switch StrokeClassifier.classify(stroke, in: Document()) {
+        case .formingLoop:
+            try report.check(true, "open 240-degree arc previews a forming loop")
+        case .loop:
+            try report.check(false, "open 240-degree arc must not commit as a loop")
+        default:
+            try report.check(false, "expected .formingLoop for an open arc")
+        }
     }
 
     private func ringBonds(_ molecule: Molecule, _ ring: [AtomID]) -> [Bond] {
