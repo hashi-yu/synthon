@@ -35,6 +35,39 @@ final class CoreBehaviorChecks {
         report.run("Suzuki demo exports well-formed ACS SVG") {
             try self.svgExport()
         }
+        report.run("empty-canvas bond preserves existing molecules") {
+            try self.emptyClickPreservesDocument()
+        }
+        report.run("outward drag from a terminal atom does not cut its bond") {
+            try self.terminalAtomOutwardDrag()
+        }
+        report.run("axis-aligned chains stay inside the SVG viewBox") {
+            try self.axisAlignedSVGBounds()
+        }
+        report.run("straight out-and-back stroke is not a loop") {
+            try self.straightOutAndBack()
+        }
+        report.run("ring radial wheel starts from selection and directions override it") {
+            try self.ringRadialWheelOverride()
+        }
+        report.run("tracing a bond backwards still classifies as a trace") {
+            try self.backwardsBondTrace()
+        }
+        report.run("cyclohexene aromatizes to three alternating double bonds") {
+            try self.cyclohexeneAromatization()
+        }
+        report.run("benzene fused on a double bond has no adjacent double bonds") {
+            try self.benzeneFusionPhase()
+        }
+        report.run("reagent arrow grows past the text width") {
+            try self.reagentArrowWidth()
+        }
+        report.run("chain joining another molecule merges instead of duplicating atoms") {
+            try self.chainMergesMolecules()
+        }
+        report.run("stereo edits enforce single bonds and order edits clear stereo") {
+            try self.stereoAndOrderRules()
+        }
         return report.finish()
     }
 
@@ -314,6 +347,23 @@ final class CoreBehaviorChecks {
         let diff = ReactionDiff.compare(source: source, product: editedProduct)
         try report.check(!diff.isEmpty, "edit produces a diff")
         try report.check(diff.changed.contains(editedAtom.lineage), "edited lineage marked changed")
+
+        guard let productBond = product.bonds.first(where: { $0.order == .single }) else {
+            throw CheckFailure("expected a single bond in the product")
+        }
+        let orderEdited = DocumentEngine.setBondOrder(
+            document,
+            bond: productBond.id,
+            order: .double
+        )
+        guard let orderEditedProduct = orderEdited.molecule(product.id) else {
+            throw CheckFailure("order-edited product missing")
+        }
+        let bondDiff = ReactionDiff.compare(source: source, product: orderEditedProduct)
+        try report.check(
+            bondDiff.changedBonds.contains(productBond.lineage),
+            "changed bond lineage is reported"
+        )
     }
 
     private func schemeLayout() throws {
@@ -416,6 +466,29 @@ final class CoreBehaviorChecks {
         try report.equal(leftMolecule.displayLabel(for: carbonLeft.id), "", "bonded carbon label hidden")
         let isolated = Molecule(atoms: [Atom(kind: .element(.C), localPosition: .zero)])
         try report.equal(isolated.displayLabel(for: isolated.atoms[0].id), "CH4", "isolated carbon shows methane")
+
+        let measure: (String) -> Double = { Double($0.count) }
+        let oxygenRight = Atom(kind: .element(.O), localPosition: .zero)
+        let carbonOnRight = Atom(kind: .element(.C), localPosition: Point2D(x: 36, y: 0))
+        let leftFacing = Molecule(
+            atoms: [oxygenRight, carbonOnRight],
+            bonds: [Bond(a: oxygenRight.id, b: carbonOnRight.id)]
+        )
+        try report.check(
+            leftFacing.labelAxisOffset(for: oxygenRight.id, measure: measure) < 0,
+            "HO shifts left so oxygen stays on the bond axis"
+        )
+
+        let oxygenLeft = Atom(kind: .element(.O), localPosition: .zero)
+        let carbonOnLeft = Atom(kind: .element(.C), localPosition: Point2D(x: -36, y: 0))
+        let rightFacing = Molecule(
+            atoms: [oxygenLeft, carbonOnLeft],
+            bonds: [Bond(a: oxygenLeft.id, b: carbonOnLeft.id)]
+        )
+        try report.check(
+            rightFacing.labelAxisOffset(for: oxygenLeft.id, measure: measure) > 0,
+            "OH shifts right so oxygen stays on the bond axis"
+        )
     }
 
     private func svgExport() throws {
@@ -439,6 +512,297 @@ final class CoreBehaviorChecks {
 
         let parser = XMLParser(data: Data(svg.utf8))
         try report.check(parser.parse(), "SVG is well-formed XML: \(parser.parserError?.localizedDescription ?? "unknown error")")
+    }
+
+    private func emptyClickPreservesDocument() throws {
+        let original = DocumentEngine.addRing(Document(), at: .zero, size: 6, aromatic: true)
+        let updated = DocumentEngine.addStandardBond(original, at: Point2D(x: 300, y: 300))
+        try report.equal(updated.molecules.count, 2, "empty click adds a molecule")
+        try report.equal(updated.molecules[0].atoms.count, 6, "existing ring atoms preserved")
+        try report.equal(updated.molecules[0].bonds.count, 6, "existing ring bonds preserved")
+        try report.equal(updated.molecules[1].atoms.count, 2, "new standard bond atoms")
+        try report.equal(updated.molecules[1].bonds.count, 1, "new standard bond")
+    }
+
+    private func terminalAtomOutwardDrag() throws {
+        let document = DocumentEngine.addChain(
+            Document(),
+            points: [Point2D(x: 0, y: 0), Point2D(x: 36, y: 0)]
+        )
+        let stroke = [Point2D(x: 0, y: 0), Point2D(x: 18, y: -36)]
+        switch StrokeClassifier.classify(stroke, in: document) {
+        case .cut(let bonds):
+            try report.check(false, "outward drag cut \(bonds.count) bond(s)")
+        default:
+            try report.check(true, "outward drag did not cut")
+        }
+    }
+
+    private func axisAlignedSVGBounds() throws {
+        try assertSVGEnclosesBonds(points: [Point2D(x: 100, y: -400), Point2D(x: 100, y: 400)])
+        try assertSVGEnclosesBonds(points: [Point2D(x: -400, y: 60), Point2D(x: 900, y: 60)])
+    }
+
+    private func assertSVGEnclosesBonds(points: [Point2D]) throws {
+        let document = DocumentEngine.addChain(Document(), points: points)
+        let svg = SVGExporter.svg(for: document)
+        guard let viewBox = svgViewBox(svg) else { throw CheckFailure("viewBox missing") }
+        let lines = svgLines(svg)
+        try report.check(!lines.isEmpty, "axis-aligned chain draws bonds")
+        let maxX = viewBox.minX + viewBox.width
+        let maxY = viewBox.minY + viewBox.height
+        for line in lines {
+            try report.check(line.x1 >= viewBox.minX && line.x1 <= maxX, "x1 inside viewBox")
+            try report.check(line.x2 >= viewBox.minX && line.x2 <= maxX, "x2 inside viewBox")
+            try report.check(line.y1 >= viewBox.minY && line.y1 <= maxY, "y1 inside viewBox")
+            try report.check(line.y2 >= viewBox.minY && line.y2 <= maxY, "y2 inside viewBox")
+        }
+    }
+
+    private func straightOutAndBack() throws {
+        var points: [Point2D] = []
+        for x in stride(from: 0.0, through: 100.0, by: 5.0) {
+            points.append(Point2D(x: x, y: 0))
+        }
+        for x in stride(from: 100.0, through: 0.0, by: -5.0) {
+            points.append(Point2D(x: x, y: 0))
+        }
+        switch StrokeClassifier.classify(points, in: Document()) {
+        case .loop:
+            try report.check(false, "straight out-and-back stroke reported a loop")
+        default:
+            try report.check(true, "straight out-and-back stroke is not a loop")
+        }
+    }
+
+    private func ringRadialWheelOverride() throws {
+        let center = Point2D(x: 100, y: 100)
+        var session = RingRadialSession(anchor: center)
+        session.adjustWheel(by: 4)
+        try report.equal(session.selected, .ring(10), "wheel starts from the current selection")
+        session.update(cursor: center + Point2D(x: 60, y: 0))
+        try report.equal(session.selected, .ring(6), "east direction overrides the wheel size")
+        session.update(cursor: center + Point2D(x: -60, y: 0))
+        try report.equal(session.selected, .cancel, "west direction cancels after the wheel")
+
+        var fromNine = RingRadialSession(anchor: center)
+        fromNine.selected = .ring(9)
+        fromNine.adjustWheel(by: 1)
+        try report.equal(fromNine.selected, .ring(10), "wheel adds to a non-default selection")
+
+        var wheelAtCenter = RingRadialSession(anchor: center)
+        wheelAtCenter.adjustWheel(by: 3)
+        wheelAtCenter.update(cursor: center)
+        try report.equal(wheelAtCenter.selected, .ring(9), "wheel size survives the centre deadzone")
+    }
+
+    private func backwardsBondTrace() throws {
+        let document = DocumentEngine.addChain(
+            Document(),
+            points: [Point2D(x: 0, y: 0), Point2D(x: 36, y: 0)]
+        )
+        let bond = document.molecules[0].bonds[0]
+        let stroke = [
+            Point2D(x: 36, y: 0),
+            Point2D(x: 18, y: 0),
+            Point2D(x: 0, y: 0)
+        ]
+        switch StrokeClassifier.classify(stroke, in: document) {
+        case .trace(let traced):
+            try report.equal(traced, bond.id, "backwards trace finds the bond")
+        default:
+            try report.check(false, "expected backwards trace classification")
+        }
+    }
+
+    private func cyclohexeneAromatization() throws {
+        var document = DocumentEngine.addRing(Document(), at: .zero, size: 6)
+        let ring = document.molecules[0].sixMemberedRings()[0]
+        let target = ringBonds(document.molecules[0], ring)[1]
+        document = DocumentEngine.setBondOrder(document, bond: target.id, order: .double)
+
+        let aromatized = DocumentEngine.aromatize(document, ring: ring)
+        let molecule = aromatized.molecules[0]
+        let orders = ringBonds(molecule, ring).map(\.order)
+        try report.equal(orders.filter { $0 == .double }.count, 3, "cyclohexene gains two double bonds")
+        try report.equal(orders[1], .double, "existing double bond phase is respected")
+        try assertNoAdjacentDoubles(orders)
+
+        let aliphatic = DocumentEngine.aromatize(aromatized, ring: ring)
+        try report.equal(
+            ringBonds(aliphatic.molecules[0], ring).filter { $0.order == .double }.count,
+            0,
+            "a second aromatize toggles back to all single bonds"
+        )
+    }
+
+    private func benzeneFusionPhase() throws {
+        var document = DocumentEngine.addRing(Document(), at: .zero, size: 6, aromatic: true)
+        let original = document.molecules[0]
+        let oldRing = original.sixMemberedRings()[0]
+        let oldSet = Set(oldRing)
+        guard let shared = ringBonds(original, oldRing).first(where: { $0.order == .double }) else {
+            throw CheckFailure("expected a double bond in the aromatic ring")
+        }
+
+        document = DocumentEngine.addRing(
+            document,
+            at: .zero,
+            size: 6,
+            aromatic: true,
+            attachment: .fused(bond: shared.id)
+        )
+        let fused = document.molecules[0]
+        for ring in fused.sixMemberedRings() {
+            try assertNoAdjacentDoubles(ringBonds(fused, ring).map(\.order))
+        }
+
+        guard let newRing = fused.sixMemberedRings().first(where: { !Set($0).isSubset(of: oldSet) }) else {
+            throw CheckFailure("expected a new fused ring")
+        }
+        let bonds = ringBonds(fused, newRing)
+        guard let sharedIndex = bonds.firstIndex(where: { $0.id == shared.id }) else {
+            throw CheckFailure("shared bond missing from the fused ring")
+        }
+        let previous = bonds[(sharedIndex + bonds.count - 1) % bonds.count]
+        let next = bonds[(sharedIndex + 1) % bonds.count]
+        try report.equal(previous.order, .single, "bond before the shared double is single")
+        try report.equal(next.order, .single, "bond after the shared double is single")
+    }
+
+    private func reagentArrowWidth() throws {
+        let top = "Pd(PPh3)4, K2CO3"
+        let bottom = "K2CO3, 80 °C"
+        let expected = max(
+            SchemeAutoLayout.minArrowLength,
+            SchemeAutoLayout.textWidth(top) + SchemeAutoLayout.reagentPadding,
+            SchemeAutoLayout.textWidth(bottom) + SchemeAutoLayout.reagentPadding
+        )
+        try report.close(
+            SchemeAutoLayout.arrowLength(top: top, bottom: bottom),
+            expected,
+            accuracy: 0.001,
+            "arrow length covers the widest reagent"
+        )
+        try report.check(
+            SchemeAutoLayout.arrowLength(top: top, bottom: bottom) >= SchemeAutoLayout.textWidth(top),
+            "arrow is at least as wide as its text"
+        )
+
+        let source = DocumentEngine.addRing(Document(), at: .zero, size: 6, aromatic: true)
+        let created = DocumentEngine.createReactionStep(
+            source,
+            from: source.molecules[0].id,
+            reagentTop: top,
+            reagentBottom: bottom
+        )
+        guard let arrowID = created.arrow,
+              let geometry = SchemeAutoLayout.layout(created.document).layout.arrows[arrowID] else {
+            throw CheckFailure("reaction arrow geometry missing")
+        }
+        try report.check(geometry.length >= SchemeAutoLayout.textWidth(top), "laid-out arrow covers the text")
+        try report.check(geometry.length >= 92, "laid-out arrow keeps the minimum length")
+    }
+
+    private func chainMergesMolecules() throws {
+        let first = DocumentEngine.addChain(
+            Document(),
+            points: [Point2D(x: 0, y: 0), Point2D(x: 36, y: 0)]
+        )
+        let two = DocumentEngine.addChain(
+            first,
+            points: [Point2D(x: 108, y: 0), Point2D(x: 144, y: 0)]
+        )
+        try report.equal(two.molecules.count, 2, "two separate chains")
+        let merged = DocumentEngine.addChain(
+            two,
+            points: [Point2D(x: 36, y: 0), Point2D(x: 108, y: 0)]
+        )
+        try report.equal(merged.molecules.count, 1, "chains merge into one molecule")
+        try report.equal(merged.molecules[0].atoms.count, 4, "no duplicate atoms at the join")
+        let molecule = merged.molecules[0]
+        let positions = molecule.atoms.map { molecule.worldPosition(of: $0) }
+        for i in positions.indices {
+            for j in (i + 1)..<positions.count {
+                try report.check(
+                    positions[i].distance(to: positions[j]) > 1,
+                    "atoms do not stack at the same coordinate"
+                )
+            }
+        }
+    }
+
+    private func stereoAndOrderRules() throws {
+        var document = DocumentEngine.addRing(Document(), at: .zero, size: 6)
+        let bondID = document.molecules[0].bonds[0].id
+        document = DocumentEngine.setBondOrder(document, bond: bondID, order: .double)
+        document = DocumentEngine.setBondStereo(document, bond: bondID, stereo: .wedge)
+        guard let wedge = document.molecules[0].bond(bondID) else {
+            throw CheckFailure("bond missing after stereo edit")
+        }
+        try report.equal(wedge.stereo, .wedge, "stereo applied")
+        try report.equal(wedge.order, .single, "stereo forces a single bond")
+
+        document = DocumentEngine.setBondOrder(document, bond: bondID, order: .triple)
+        guard let triple = document.molecules[0].bond(bondID) else {
+            throw CheckFailure("bond missing after order edit")
+        }
+        try report.equal(triple.order, .triple, "triple order applied")
+        try report.equal(triple.stereo, .none, "multiple order clears stereo")
+
+        let central = Atom(kind: .element(.C), localPosition: .zero)
+        let left = Atom(kind: .element(.C), localPosition: Point2D(x: -36, y: 0))
+        let right = Atom(kind: .element(.C), localPosition: Point2D(x: 36, y: 0))
+        let top = Atom(kind: .element(.C), localPosition: Point2D(x: 0, y: 36))
+        let oxygen = Atom(kind: .element(.O), localPosition: Point2D(x: 0, y: -36))
+        let shape = Molecule(
+            atoms: [central, left, right, top, oxygen],
+            bonds: [
+                Bond(a: central.id, b: left.id),
+                Bond(a: central.id, b: right.id),
+                Bond(a: central.id, b: top.id),
+                Bond(a: central.id, b: oxygen.id, stereo: .wedge)
+            ]
+        )
+        let wedgeBond = shape.bonds[3]
+        let polygon = ACSGeometry.wedgePolygon(for: wedgeBond, in: shape)
+        try report.equal(polygon.first, shape.worldPosition(of: central.id), "wedge tip sits on the chiral atom")
+    }
+
+    private func ringBonds(_ molecule: Molecule, _ ring: [AtomID]) -> [Bond] {
+        zip(ring, ring.dropFirst() + [ring[0]]).compactMap { molecule.bond(between: $0.0, and: $0.1) }
+    }
+
+    private func assertNoAdjacentDoubles(_ orders: [BondOrder]) throws {
+        for index in orders.indices {
+            let next = orders[(index + 1) % orders.count]
+            if orders[index] == .double && next == .double {
+                throw CheckFailure("adjacent double bonds at \(index)")
+            }
+        }
+    }
+
+    private func svgViewBox(_ svg: String) -> (minX: Double, minY: Double, width: Double, height: Double)? {
+        guard let range = svg.range(of: "viewBox=\"") else { return nil }
+        let rest = svg[range.upperBound...]
+        guard let end = rest.firstIndex(of: "\"") else { return nil }
+        let parts = rest[..<end].split(separator: " ").compactMap { Double($0) }
+        guard parts.count == 4 else { return nil }
+        return (parts[0], parts[1], parts[2], parts[3])
+    }
+
+    private func svgLines(_ svg: String) -> [(x1: Double, y1: Double, x2: Double, y2: Double)] {
+        let pattern = #"<line x1="([-0-9.]+)" y1="([-0-9.]+)" x2="([-0-9.]+)" y2="([-0-9.]+)""#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let source = svg as NSString
+        return regex.matches(in: svg, range: NSRange(location: 0, length: source.length)).compactMap { match in
+            guard match.numberOfRanges == 5,
+                  let x1 = Double(source.substring(with: match.range(at: 1))),
+                  let y1 = Double(source.substring(with: match.range(at: 2))),
+                  let x2 = Double(source.substring(with: match.range(at: 3))),
+                  let y2 = Double(source.substring(with: match.range(at: 4))) else { return nil }
+            return (x1, y1, x2, y2)
+        }
     }
 
     private func labels(_ menu: RadialFlickMenu) -> [RadialDirection: String] {
