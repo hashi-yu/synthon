@@ -6,10 +6,12 @@ let package = Package(
     platforms: [.macOS(.v13)],
     products: [
         .library(name: "SynthonCore", targets: ["SynthonCore"]),
+        .executable(name: "SynthonApp", targets: ["SynthonApp"]),
         .executable(name: "SynthonCoreTests", targets: ["SynthonCoreTests"])
     ],
     targets: [
         .target(name: "SynthonCore"),
+        .executableTarget(name: "SynthonApp", dependencies: ["SynthonCore"]),
         .executableTarget(name: "SynthonCoreTests", dependencies: ["SynthonCore"])
     ]
 )
