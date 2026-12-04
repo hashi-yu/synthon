@@ -1,7 +1,7 @@
 import Foundation
 import SynthonCore
 
-/// The 33 behavior cases from `prototype/test/regress.js`, driven through the
+/// The 47 behavior cases from `prototype/test/regress.js`, driven through the
 /// same editor entry point the app uses.
 final class EditorRegressionChecks {
     let report = TestReporter()
@@ -386,6 +386,192 @@ private final class Sequence {
             s.atoms.count == n2 + 8 && s.ringSizes == [5, 6, 6, 6],
             "\(s.atoms.count) atoms rings \(s.ringSizes)"
         )
+
+        // K adjust a drawn bond
+        editor.clear()
+        editor.move(200, 300)
+        editor.down(200, 300)
+        editor.move(200 + 36 * 4.4, 302)
+        editor.up(200 + 36 * 4.4, 302)
+        s = editor.snapshot
+        let s0 = s
+        let ids = s0.atoms.sorted { $0.point.x < $1.point.x }.map(\.id)
+        report.verify("chain for adjusting", ids.count == 6, "\(ids.count)")
+
+        func point(_ snapshot: Snapshot, _ index: Int) -> AtomView {
+            snapshot.atoms.first { $0.id == ids[index] }!
+        }
+        func span(_ snapshot: Snapshot, _ first: Int, _ second: Int) -> Double {
+            point(snapshot, first).point.distance(to: point(snapshot, second).point)
+        }
+        func direction(_ snapshot: Snapshot, _ from: Int, _ to: Int) -> Double {
+            let a = point(snapshot, from).point
+            let b = point(snapshot, to).point
+            return atan2(b.y - a.y, b.x - a.x) * 180 / .pi
+        }
+        func same(_ before: Snapshot, _ after: Snapshot, _ index: Int) -> Bool {
+            abs(point(before, index).point.x - point(after, index).point.x) < 0.01
+                && abs(point(before, index).point.y - point(after, index).point.y) < 0.01
+        }
+        func near(_ value: Double, _ target: Double, _ tolerance: Double) -> Bool {
+            var delta = (value - target).truncatingRemainder(dividingBy: 360)
+            if delta > 180 { delta -= 360 }
+            if delta <= -180 { delta += 360 }
+            return abs(delta) <= tolerance
+        }
+        func grab(_ snapshot: Snapshot, _ first: Int, _ second: Int) -> Point2D {
+            let a = point(snapshot, first).point
+            let b = point(snapshot, second).point
+            return Point2D(x: a.x + (b.x - a.x) * 0.62, y: a.y + (b.y - a.y) * 0.62)
+        }
+        func dragBond(
+            _ snapshot: Snapshot,
+            _ first: Int,
+            _ second: Int,
+            _ dx: Double,
+            _ dy: Double,
+            modifiers: EditorModifiers = []
+        ) {
+            let start = grab(snapshot, first, second)
+            editor.move(start.x, start.y, modifiers: modifiers)
+            editor.down(start.x, start.y, modifiers: modifiers)
+            editor.move(start.x + dx, start.y + dy, modifiers: modifiers)
+            editor.up(start.x + dx, start.y + dy, modifiers: modifiers)
+        }
+
+        dragBond(s0, 4, 5, 6, -22)
+        var s1 = editor.snapshot
+        report.verify(
+            "dragging an end bond moves only the end atom",
+            !same(s0, s1, 5) && (0...4).allSatisfy { same(s0, s1, $0) },
+            "\(point(s1, 5).point)"
+        )
+
+        editor.undo()
+        dragBond(s0, 2, 3, 4, -26)
+        s1 = editor.snapshot
+        report.verify(
+            "rigid: atoms beyond move, the rest stay",
+            (3...5).allSatisfy { !same(s0, s1, $0) } && (0...2).allSatisfy { same(s0, s1, $0) },
+            ""
+        )
+        report.verify(
+            "rigid: lengths beyond are kept",
+            abs(span(s1, 3, 4) - 36) < 0.01 && abs(span(s1, 4, 5) - 36) < 0.01,
+            "\(span(s1, 3, 4)) \(span(s1, 4, 5))"
+        )
+        report.verify(
+            "rigid: the angle at the moved atom is kept",
+            near(
+                direction(s1, 3, 4) - direction(s1, 2, 3),
+                direction(s0, 3, 4) - direction(s0, 2, 3),
+                0.01
+            ),
+            ""
+        )
+
+        editor.undo()
+        dragBond(s0, 2, 3, 4, -26, modifiers: [.shift])
+        s1 = editor.snapshot
+        report.verify(
+            "shift-drag: bonds beyond keep their direction and length",
+            near(direction(s1, 3, 4), direction(s0, 3, 4), 0.01)
+                && abs(span(s1, 4, 5) - 36) < 0.01
+                && !same(s0, s1, 5)
+                && same(s0, s1, 2),
+            ""
+        )
+
+        editor.undo()
+        let arrowStart = grab(s0, 2, 3)
+        editor.move(arrowStart.x, arrowStart.y)
+        editor.keys(
+            ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"],
+            modifiers: [.option]
+        )
+        s1 = editor.snapshot
+        report.verify(
+            "option arrow turns the bond and keeps the direction beyond",
+            near(direction(s1, 2, 3), direction(s0, 2, 3) + 4, 0.01)
+                && near(direction(s1, 3, 4), direction(s0, 3, 4), 0.01),
+            ""
+        )
+
+        editor.undo()
+        editor.move(arrowStart.x + 1, arrowStart.y)
+        editor.move(arrowStart.x, arrowStart.y)
+        editor.keys(["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"])
+        s1 = editor.snapshot
+        report.verify(
+            "right arrow turns the bond one degree per press",
+            near(direction(s1, 2, 3), direction(s0, 2, 3) + 5, 0.01)
+                && abs(span(s1, 2, 3) - 36) < 0.01,
+            "\(direction(s1, 2, 3) - direction(s0, 2, 3))"
+        )
+
+        editor.keys(["ArrowRight", "ArrowRight", "ArrowRight"], modifiers: [.shift])
+        s1 = editor.snapshot
+        report.verify(
+            "shift arrow changes the length one point per press",
+            abs(span(s1, 2, 3) - 39) < 0.01 && abs(span(s1, 3, 4) - 36) < 0.01,
+            "\(span(s1, 2, 3))"
+        )
+
+        editor.undo()
+        s1 = editor.snapshot
+        report.verify(
+            "one undo restores all key nudges",
+            (0...5).allSatisfy { same(s0, s1, $0) },
+            ""
+        )
+
+        let dragStart = grab(s0, 4, 5)
+        let bondAngle = direction(s0, 4, 5) * .pi / 180
+        let nx = -sin(bondAngle)
+        let ny = cos(bondAngle)
+        editor.move(dragStart.x, dragStart.y)
+        editor.down(dragStart.x, dragStart.y)
+        editor.move(dragStart.x + nx * 13, dragStart.y + ny * 13)
+        let midTune = editor.tunePreview
+        editor.move(dragStart.x + nx * 2.2, dragStart.y + ny * 2.2)
+        let heldTune = editor.tunePreview
+        editor.up(dragStart.x + nx * 2.2, dragStart.y + ny * 2.2)
+        s1 = editor.snapshot
+        report.verify(
+            "a drag off the standard angle is not locked",
+            midTune?.onAngle == false,
+            "\(String(describing: midTune))"
+        )
+        report.verify(
+            "near the standard angle and length the bond locks and reports it",
+            heldTune?.onAngle == true && heldTune?.onLength == true && same(s0, s1, 5),
+            "\(String(describing: heldTune))"
+        )
+        report.verify(
+            "the readout gives the bond angle at the pivot",
+            abs((heldTune?.bondAngle ?? -1) - 120) < 0.01,
+            "\(String(describing: heldTune?.bondAngle))"
+        )
+
+        editor.click(520, 150)
+        s = editor.snapshot
+        let ring = Array(s.atoms.suffix(6))
+        let r0 = ring[0]
+        let r1 = ring[1]
+        let ringStart = Point2D.midpoint(r0.point, r1.point)
+        editor.move(ringStart.x, ringStart.y)
+        editor.down(ringStart.x, ringStart.y)
+        editor.move(ringStart.x + 15, ringStart.y - 15)
+        editor.up(ringStart.x + 15, ringStart.y - 15)
+        s1 = editor.snapshot
+        let ringAfter = Array(s1.atoms.suffix(6))
+        report.verify(
+            "a ring bond does not move",
+            zip(ring, ringAfter).allSatisfy {
+                abs($0.point.x - $1.point.x) < 0.01 && abs($0.point.y - $1.point.y) < 0.01
+            } && s1.atoms.count == s.atoms.count,
+            ""
+        )
     }
 
     private func angle(_ from: Point2D, _ to: Point2D) -> Int {
@@ -480,7 +666,12 @@ private final class EditorDriver {
         case .typing: return "typing"
         case .naming: return "naming"
         case .grabbing: return "grabbing"
+        case .tuning: return "tuning"
         }
+    }
+
+    var tunePreview: TunePreview? {
+        Editor.preview(state, zoom: zoom).tune
     }
 
     func send(_ event: EditorEvent) {
@@ -511,9 +702,9 @@ private final class EditorDriver {
         up(x, y, button: .right)
     }
 
-    func keys(_ list: [String]) {
+    func keys(_ list: [String], modifiers: EditorModifiers = []) {
         for key in list {
-            if let event = keyEvent(key) { send(.key(event, modifiers: [])) }
+            if let event = keyEvent(key) { send(.key(event, modifiers: modifiers)) }
         }
     }
 

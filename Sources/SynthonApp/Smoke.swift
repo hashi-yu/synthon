@@ -53,6 +53,7 @@ enum SmokeRunner {
                 ]
             }
         ) && passed
+        passed = runBondDragCheck() && passed
         print(passed ? "SMOKE PASS" : "SMOKE FAIL")
         return passed ? 0 : 1
     }
@@ -117,6 +118,67 @@ enum SmokeRunner {
         driver.press(.arrowDown)
         driver.type("nh2")
         driver.press(.returnKey)
+    }
+
+    /// Drag the middle bond of a chain through real view events. Everything
+    /// beyond the grabbed end must move, and its bond lengths must stay 36.
+    private static func runBondDragCheck() -> Bool {
+        _ = NSApplication.shared
+        let canvas = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 760))
+        canvas.layoutSubtreeIfNeeded()
+        let driver = Driver(canvas)
+        driver.drag(from: Point2D(x: 260, y: 470), to: Point2D(x: 260 + 36 * 4.4, y: 472))
+
+        let before = DocumentView(canvas.currentDocument)
+        let atoms = before.atoms.sorted { $0.point.x < $1.point.x }
+        guard atoms.count == 6 else {
+            print("SMOKE FAIL bond drag: \(atoms.count) atoms expected 6")
+            return false
+        }
+        let pivot = atoms[2]
+        let grabbed = atoms[3]
+        guard before.bonds.contains(where: {
+            ($0.a == pivot.atom.id && $0.b == grabbed.atom.id)
+                || ($0.a == grabbed.atom.id && $0.b == pivot.atom.id)
+        }) else {
+            print("SMOKE FAIL bond drag: middle bond missing")
+            return false
+        }
+
+        let grab = pivot.point + (grabbed.point - pivot.point) * 0.62
+        let angle = atan2(grabbed.point.y - pivot.point.y, grabbed.point.x - pivot.point.x)
+        let end = Point2D(x: grab.x - sin(angle) * 22, y: grab.y + cos(angle) * 22)
+        driver.drag(from: grab, to: end)
+
+        let after = DocumentView(canvas.currentDocument)
+        let positions = Dictionary(uniqueKeysWithValues: after.atoms.map { ($0.atom.id, $0.point) })
+        func position(_ index: Int) -> Point2D? { positions[atoms[index].atom.id] }
+
+        var ok = true
+        func check(_ condition: Bool, _ message: @autoclosure () -> String) {
+            if !condition {
+                print("SMOKE FAIL bond drag: \(message())")
+                ok = false
+            }
+        }
+        for index in 0...2 {
+            let distance = position(index)?.distance(to: atoms[index].point) ?? .infinity
+            check(distance < 0.01, "atom \(index) moved")
+        }
+        for index in 3...5 {
+            let distance = position(index)?.distance(to: atoms[index].point) ?? 0
+            check(distance > 0.01, "atom \(index) stayed")
+        }
+        for pair in [(3, 4), (4, 5)] {
+            let first = atoms[pair.0].atom.id
+            let second = atoms[pair.1].atom.id
+            let length = after.bonds.first {
+                ($0.a == first && $0.b == second) || ($0.a == second && $0.b == first)
+            }?.length
+            check(length.map { abs($0 - 36) < 0.01 } ?? false, "length beyond \(String(describing: length))")
+        }
+        print("SMOKE bond drag: moved 3 atoms, beyond lengths kept")
+        return ok
     }
 
     // MARK: - Check and export

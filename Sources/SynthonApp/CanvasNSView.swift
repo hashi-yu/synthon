@@ -140,7 +140,7 @@ final class CanvasNSView: NSView {
         cheatLabel.stringValue = """
         Click canvas: place ring   ·   Drag: zigzag chain   ·   Type a name: skeleton
         Atom: letters replace, Space/=/ # grows, ← → turn, ↑ ↓ stereo, Delete erases
-        Bond click: cycle order   ·   Inside ring: aromatize   ·   Skeleton on atom: Tab changes the attach point
+        Bond click: order   ·   drag / ← →: angle, ⇧← →: length   ·   ring: aromatize   ·   Skeleton: Tab
         ⌥drag: duplicate molecule   ·   ⌘drag: move molecule   ·   Space-drag or middle-drag: pan
         ⌘Z / ⇧⌘Z undo / redo   ·   Esc cancels   ·   Return commits typed input
         """
