@@ -9,11 +9,12 @@ final class CanvasNSView: NSView {
     var zoom: CGFloat = 1
     var pan = CGPoint.zero
 
-    private var spaceHeld = false
-    private var spaceDown = false
-    private var spacePanned = false
+    private enum SpaceState: Equatable {
+        case up, held, panning
+    }
+
+    private var space: SpaceState = .up
     var showDiff = false
-    private var panning = false
     private var lastPanPoint = CGPoint.zero
     var reactionDrag: ReactionDrag?
     private var reagentPopover: NSPopover?
@@ -252,8 +253,7 @@ final class CanvasNSView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let world = worldPoint(event)
-        if spaceHeld {
-            spacePanned = true
+        if space == .held {
             beginPan(event)
             return
         }
@@ -274,7 +274,7 @@ final class CanvasNSView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if panning {
+        if space == .panning {
             panBy(event)
             return
         }
@@ -290,8 +290,8 @@ final class CanvasNSView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         let world = worldPoint(event)
-        if panning {
-            panning = false
+        if space == .panning {
+            space = .up
             return
         }
         if let drag = reactionDrag {
@@ -332,11 +332,11 @@ final class CanvasNSView: NSView {
     }
 
     override func otherMouseDragged(with event: NSEvent) {
-        if panning { panBy(event) } else { super.otherMouseDragged(with: event) }
+        if space == .panning { panBy(event) } else { super.otherMouseDragged(with: event) }
     }
 
     override func otherMouseUp(with event: NSEvent) {
-        panning = false
+        space = .up
         super.otherMouseUp(with: event)
     }
 
@@ -367,7 +367,7 @@ final class CanvasNSView: NSView {
     }
 
     private func beginPan(_ event: NSEvent) {
-        panning = true
+        space = .panning
         lastPanPoint = convert(event.locationInWindow, from: nil)
     }
 
@@ -403,9 +403,7 @@ final class CanvasNSView: NSView {
         }
         if event.keyCode == 49 {
             if event.isARepeat { return }
-            spaceHeld = true
-            spaceDown = true
-            spacePanned = false
+            space = .held
             return
         }
         handleKey(event)
@@ -413,11 +411,11 @@ final class CanvasNSView: NSView {
 
     override func keyUp(with event: NSEvent) {
         if event.keyCode == 49 {
-            spaceHeld = false
-            if spaceDown && !spacePanned {
+            let wasHeld = space == .held
+            space = .up
+            if wasHeld {
                 handleKey(event)
             }
-            spaceDown = false
         } else {
             super.keyUp(with: event)
         }

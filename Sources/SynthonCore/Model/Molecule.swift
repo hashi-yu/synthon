@@ -207,11 +207,4 @@ public struct Molecule: Identifiable, Codable, Hashable, Sendable {
     public func atomNear(_ point: Point2D, within radius: Double) -> Atom? {
         atoms.first { worldPosition(of: $0).distance(to: point) <= radius }
     }
-
-    public func bondNear(_ point: Point2D, within radius: Double) -> Bond? {
-        bonds.first { bond in
-            guard let a = worldPosition(of: bond.a), let b = worldPosition(of: bond.b) else { return false }
-            return Point2D.pointToSegmentDistance(point, a, b) <= radius
-        }
-    }
 }
