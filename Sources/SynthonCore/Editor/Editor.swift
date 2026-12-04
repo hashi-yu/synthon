@@ -7,8 +7,7 @@ public enum Editor {
             state.document,
             at: point,
             zoom: max(zoom, 0.01),
-            ringSize: state.ringSize,
-            ringAromatic: state.ringAromatic
+            placement: state.placement
         )
     }
 
@@ -157,7 +156,11 @@ public enum Editor {
             if made {
                 startPen(tip, startCreated: nil, at: point, phase: .latch, &state)
             }
-            state.hover = hit(state, at: point, zoom: zoom)
+            if case .pen = state.mode {
+                state.hover = .none
+            } else {
+                state.hover = hit(state, at: point, zoom: zoom)
+            }
             return
         }
 
@@ -244,7 +247,7 @@ public enum Editor {
         switch state.mode {
         case .pen(let pen):
             guard pen.phase == .drag else { return }
-            if pen.moved < 4 && pen.steps.isEmpty && pen.created.isEmpty {
+            if pen.moved < 4 / zoom && pen.steps.isEmpty && pen.created.isEmpty {
                 var latched = pen
                 latched.phase = .latch
                 state.mode = .pen(latched)
@@ -289,19 +292,6 @@ public enum Editor {
     // MARK: - Keyboard
 
     static func keyDown(_ key: EditorKey, _ modifiers: EditorModifiers, _ state: inout EditorState, _ zoom: Double) {
-        if key == .escape {
-            if case .pen = state.mode { cancelPen(&state) }
-            if case .grabbing(let grab) = state.mode {
-                state.document = grab.snapshot
-            }
-            if case .tuning(let tune) = state.mode {
-                state.document = tune.snapshot
-            }
-            state.mode = .idle
-            state.hover = hit(state, at: state.pointer, zoom: zoom)
-            return
-        }
-
         if key == .arrowLeft || key == .arrowRight,
            !modifiers.contains(.command), !modifiers.contains(.control) {
             let typingActive: Bool
@@ -315,7 +305,7 @@ public enum Editor {
                 let shifted = modifiers.contains(.shift)
                 if tuneKey(
                     angleDelta: shifted ? 0 : sign * EditorGeometry.radians(1),
-                    lengthDelta: shifted ? sign : 0,
+                    lengthDelta: shifted ? sign * tuneScale : 0,
                     keep: modifiers.contains(.option),
                     &state,
                     zoom
@@ -323,6 +313,24 @@ public enum Editor {
                     return
                 }
             }
+        }
+
+        // Every other combination does nothing, as in the prototype.
+        if modifiers.contains(.option) || modifiers.contains(.command) || modifiers.contains(.control) {
+            return
+        }
+
+        if key == .escape {
+            if case .pen = state.mode { cancelPen(&state) }
+            if case .grabbing(let grab) = state.mode {
+                state.document = grab.snapshot
+            }
+            if case .tuning(let tune) = state.mode {
+                state.document = tune.snapshot
+            }
+            state.mode = .idle
+            state.hover = hit(state, at: state.pointer, zoom: zoom)
+            return
         }
 
         if key == .returnKey {
@@ -461,13 +469,23 @@ public enum Editor {
             state.mode = .typing(typing)
             return
         }
-        guard (3...8).contains(digit) else { return }
-        if digit == 6 {
-            state.ringAromatic = state.ringSize == 6 ? !state.ringAromatic : true
-            state.ringSize = 6
-        } else {
-            state.ringSize = digit
-            state.ringAromatic = false
+        switch digit {
+        case 1:
+            state.placement = .bond(.single)
+        case 2:
+            state.placement = .bond(.double)
+        case 3...8:
+            if digit == 6 {
+                if case .ring(size: 6, aromatic: false) = state.placement {
+                    state.placement = .ring(size: 6, aromatic: true)
+                } else {
+                    state.placement = .ring(size: 6, aromatic: false)
+                }
+            } else {
+                state.placement = .ring(size: digit, aromatic: false)
+            }
+        default:
+            return
         }
         if case .pen = state.mode { return }
         state.hover = hit(state, at: state.pointer, zoom: zoom)
@@ -527,7 +545,7 @@ public enum Editor {
             }
         }
 
-        guard let target, !state.document.molecules.isEmpty else { return false }
+        guard let target, EditorDocument.atom(state.document, target) != nil else { return false }
         state.mode = .typing(TypingState(
             atom: target,
             segments: order.map { [TypingSegment(order: $0)] } ?? []

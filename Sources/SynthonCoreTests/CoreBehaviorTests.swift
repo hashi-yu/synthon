@@ -26,17 +26,14 @@ final class CoreBehaviorChecks {
         report.run("axis-aligned chains stay inside the SVG viewBox") {
             try self.axisAlignedSVGBounds()
         }
-        report.run("cyclohexene aromatizes to three alternating double bonds") {
-            try self.cyclohexeneAromatization()
-        }
         report.run("benzene fused on a double bond has no adjacent double bonds") {
             try self.benzeneFusionPhase()
         }
         report.run("reagent arrow grows past the text width") {
             try self.reagentArrowWidth()
         }
-        report.run("stereo edits enforce single bonds and order edits clear stereo") {
-            try self.stereoAndOrderRules()
+        report.run("a wedge polygon puts its narrow end on bond.a") {
+            try self.wedgePolygonNarrowEnd()
         }
         return report.finish()
     }
@@ -128,7 +125,11 @@ final class CoreBehaviorChecks {
         guard let productBond = product.bonds.first(where: { $0.order == .single }) else {
             throw CheckFailure("expected a single bond in the product")
         }
-        let orderEdited = DocumentEngine.setBondOrder(document, bond: productBond.id, order: .double)
+        var orderEdited = document
+        if let moleculeIndex = orderEdited.moleculeIndex(product.id),
+           let bondIndex = orderEdited.molecules[moleculeIndex].bonds.firstIndex(where: { $0.id == productBond.id }) {
+            orderEdited.molecules[moleculeIndex].bonds[bondIndex].order = .double
+        }
         guard let orderEditedProduct = orderEdited.molecule(product.id) else {
             throw CheckFailure("order-edited product missing")
         }
@@ -311,7 +312,7 @@ final class CoreBehaviorChecks {
     }
 
     private func assertSVGEnclosesBonds(points: [Point2D]) throws {
-        let document = DocumentEngine.addChain(Document(), points: points)
+        let document = DocumentEngine.addBond(Document(), from: points[0], to: points[1])
         let svg = SVGExporter.svg(for: document)
         guard let viewBox = svgViewBox(svg) else { throw CheckFailure("viewBox missing") }
         let lines = svgLines(svg)
@@ -324,27 +325,6 @@ final class CoreBehaviorChecks {
             try report.check(line.y1 >= viewBox.minY && line.y1 <= maxY, "y1 inside viewBox")
             try report.check(line.y2 >= viewBox.minY && line.y2 <= maxY, "y2 inside viewBox")
         }
-    }
-
-    private func cyclohexeneAromatization() throws {
-        var document = DocumentEngine.addRing(Document(), at: .zero, size: 6)
-        let ring = document.molecules[0].sixMemberedRings()[0]
-        let target = ringBonds(document.molecules[0], ring)[1]
-        document = DocumentEngine.setBondOrder(document, bond: target.id, order: .double)
-
-        let aromatized = DocumentEngine.aromatize(document, ring: ring)
-        let molecule = aromatized.molecules[0]
-        let orders = ringBonds(molecule, ring).map(\.order)
-        try report.equal(orders.filter { $0 == .double }.count, 3, "cyclohexene gains two double bonds")
-        try report.equal(orders[1], .double, "existing double bond phase is respected")
-        try assertNoAdjacentDoubles(orders)
-
-        let aliphatic = DocumentEngine.aromatize(aromatized, ring: ring)
-        try report.equal(
-            ringBonds(aliphatic.molecules[0], ring).filter { $0.order == .double }.count,
-            0,
-            "a second aromatize toggles back to all single bonds"
-        )
     }
 
     private func benzeneFusionPhase() throws {
@@ -415,24 +395,7 @@ final class CoreBehaviorChecks {
         try report.check(geometry.length >= 92, "laid-out arrow keeps the minimum length")
     }
 
-    private func stereoAndOrderRules() throws {
-        var document = DocumentEngine.addRing(Document(), at: .zero, size: 6)
-        let bondID = document.molecules[0].bonds[0].id
-        document = DocumentEngine.setBondOrder(document, bond: bondID, order: .double)
-        document = DocumentEngine.setBondStereo(document, bond: bondID, stereo: .wedge)
-        guard let wedge = document.molecules[0].bond(bondID) else {
-            throw CheckFailure("bond missing after stereo edit")
-        }
-        try report.equal(wedge.stereo, .wedge, "stereo applied")
-        try report.equal(wedge.order, .single, "stereo forces a single bond")
-
-        document = DocumentEngine.setBondOrder(document, bond: bondID, order: .triple)
-        guard let triple = document.molecules[0].bond(bondID) else {
-            throw CheckFailure("bond missing after order edit")
-        }
-        try report.equal(triple.order, .triple, "triple order applied")
-        try report.equal(triple.stereo, .none, "multiple order clears stereo")
-
+    private func wedgePolygonNarrowEnd() throws {
         let central = Atom(localPosition: .zero)
         let left = Atom(localPosition: Point2D(x: -36, y: 0))
         let right = Atom(localPosition: Point2D(x: 36, y: 0))

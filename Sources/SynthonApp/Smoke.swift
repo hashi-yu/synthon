@@ -54,6 +54,7 @@ enum SmokeRunner {
             }
         ) && passed
         passed = runBondDragCheck() && passed
+        passed = runPlacementCheck() && passed
         print(passed ? "SMOKE PASS" : "SMOKE FAIL")
         return passed ? 0 : 1
     }
@@ -178,6 +179,86 @@ enum SmokeRunner {
             check(length.map { abs($0 - 36) < 0.01 } ?? false, "length beyond \(String(describing: length))")
         }
         print("SMOKE bond drag: moved 3 atoms, beyond lengths kept")
+        return ok
+    }
+
+    /// Digits choose what an empty-canvas click places. Check the default single
+    /// bond, `2` for a double bond, `6` for cyclohexane, and `6` twice for benzene.
+    private static func runPlacementCheck() -> Bool {
+        _ = NSApplication.shared
+        var ok = true
+        func check(_ condition: Bool, _ message: @autoclosure () -> String) {
+            if !condition {
+                print("SMOKE FAIL placement: \(message())")
+                ok = false
+            }
+        }
+        func canvas() -> CanvasNSView {
+            let view = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 760))
+            view.layoutSubtreeIfNeeded()
+            return view
+        }
+
+        do {
+            let view = canvas()
+            let driver = Driver(view)
+            driver.move(250, 300)
+            driver.click(250, 300)
+            let placement = DocumentView(view.currentDocument)
+            check(placement.atoms.count == 2, "default atoms \(placement.atoms.count)")
+            check(placement.bonds.count == 1, "default bonds \(placement.bonds.count)")
+            if placement.atoms.count == 2, placement.bonds.count == 1 {
+                let bond = placement.bonds[0]
+                let a = placement.atoms[0].point
+                let b = placement.atoms[1].point
+                let angle = atan2(b.y - a.y, b.x - a.x) * 180 / .pi
+                check(bond.order == .single, "default order \(bond.order)")
+                check(abs(angle + 30) < 0.01, "default angle \(angle)")
+                check(abs(bond.length - 36) < 0.01, "default length \(bond.length)")
+            }
+        }
+        do {
+            let view = canvas()
+            let driver = Driver(view)
+            driver.move(250, 300)
+            driver.press(.digit(2))
+            driver.click(250, 300)
+            let placement = DocumentView(view.currentDocument)
+            check(placement.atoms.count == 2, "2 atoms \(placement.atoms.count)")
+            check(
+                placement.bonds.count == 1 && placement.bonds[0].order == .double,
+                "2 bonds \(placement.bonds.map(\.order))"
+            )
+        }
+        do {
+            let view = canvas()
+            let driver = Driver(view)
+            driver.move(250, 300)
+            driver.press(.digit(6))
+            driver.click(250, 300)
+            let placement = DocumentView(view.currentDocument)
+            check(placement.atoms.count == 6, "6 atoms \(placement.atoms.count)")
+            check(
+                placement.bonds.count == 6 && placement.bonds.allSatisfy { $0.order == .single },
+                "6 bonds \(placement.bonds.map(\.order))"
+            )
+        }
+        do {
+            let view = canvas()
+            let driver = Driver(view)
+            driver.move(250, 300)
+            driver.press(.digit(1))
+            driver.press(.digit(6))
+            driver.press(.digit(6))
+            driver.click(250, 300)
+            let placement = DocumentView(view.currentDocument)
+            check(placement.atoms.count == 6, "twice atoms \(placement.atoms.count)")
+            check(
+                placement.bonds.filter { $0.order == .double }.count == 3,
+                "twice doubles \(placement.bonds.filter { $0.order == .double }.count)"
+            )
+        }
+        print("SMOKE placement: default bond, 2 double, 6 cyclohexane, 6 twice benzene")
         return ok
     }
 
@@ -390,6 +471,7 @@ private final class Driver {
         case .digit(let digit):
             return [0: 29, 1: 18, 2: 19, 3: 20, 4: 21, 5: 23, 6: 22, 7: 26, 8: 28, 9: 25][digit]
         case .space: return 49
+        case .minus: return 27
         case .equals: return 24
         case .hash: return 20
         case .returnKey: return 36

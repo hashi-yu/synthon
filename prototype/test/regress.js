@@ -22,8 +22,31 @@ const lab = s => s.atoms.filter(a=>a.label!=='C').map(a=>a.label+':'+a.deg).sort
 const res = []; const ok = (name, cond, got) => res.push((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' got ' + JSON.stringify(got)));
 let s;
 try {
+// A0 placement setting
+await clear();
+await click(200,200); s = await raw();
+ok('default click places one single bond', s.atoms.length===2 && s.bonds.length===1 && s.bonds[0].order===1 && Math.round(s.bonds[0].len)===34, [s.atoms.length,s.bonds.length,s.bonds.map(b=>b.order)]);
+ok('default bond points 30 degrees above horizontal', ang(s.atoms[0],s.atoms[1])===-30 && Math.abs(s.atoms[0].x-200)<1 && Math.abs(s.atoms[0].y-200)<1, [s.atoms[0],s.atoms[1]]);
+await clear(); await move(200,200); await keys(['2']); await click(200,200); s = await raw();
+ok('2 then click places a double bond', s.atoms.length===2 && s.bonds.length===1 && s.bonds[0].order===2, s.bonds.map(b=>b.order));
+await clear(); await move(200,200); await keys(['6']); await click(200,200); s = await raw();
+ok('6 once places cyclohexane', s.atoms.length===6 && s.rings.join()==='6' && s.bonds.every(b=>b.order===1), [s.atoms.length,s.rings,s.bonds.map(b=>b.order)]);
+await clear(); await move(200,200); await keys(['1','6','6']); await click(200,200); s = await raw();
+ok('6 twice places benzene', s.atoms.length===6 && s.rings.join()==='6' && s.bonds.filter(b=>b.order===2).length===3, [s.atoms.length,s.rings,s.bonds.map(b=>b.order)]);
+{ const n0 = s.atoms.length, b0 = s.bonds[0];
+  const e0 = s.atoms.find(a=>a.id===b0.a), e1 = s.atoms.find(a=>a.id===b0.b);
+  const cx = s.atoms.reduce((t,a)=>t+a.x,0)/s.atoms.length, cy = s.atoms.reduce((t,a)=>t+a.y,0)/s.atoms.length;
+  const mx = (e0.x+e1.x)/2, my = (e0.y+e1.y)/2, len = Math.hypot(e1.x-e0.x,e1.y-e0.y);
+  let nx = -(e1.y-e0.y)/len, ny = (e1.x-e0.x)/len;
+  if ((mx-cx)*nx+(my-cy)*ny < 0) { nx = -nx; ny = -ny; }
+  const px = mx+nx*14, py = my+ny*14;
+  await keys(['1']); await move(px,py); s = await raw();
+  ok('bond setting shows no preview beside a bond', s.hover==='none', s.hover);
+  await click(px,py); s = await raw();
+  ok('bond setting click beside a bond does nothing', s.atoms.length===n0, s.atoms.length);
+}
 // A place
-await click(150,200); s = await raw(); ok('click places benzene', s.atoms.length===6 && s.rings.join()==='6' && s.bonds.filter(b=>b.order===2).length===3, s.rings);
+await clear(); await move(150,200); await keys(['6','6']); await click(150,200); s = await raw(); ok('click places benzene', s.atoms.length===6 && s.rings.join()==='6' && s.bonds.filter(b=>b.order===2).length===3, s.rings);
 const maxx = Math.max(...s.atoms.map(a=>a.x));
 await move(maxx+18,200); await keys(['5']); await p.mouse.down(); await p.mouse.up(); s = await raw();
 ok('5 then click fuses a five-ring', s.atoms.length===9 && s.rings.join()==='6,5', s.rings);
@@ -75,7 +98,7 @@ await undo(); await undo(); s = await raw(); ok('undo restores before duplicate'
 await move(560,400); await keys(['i','n','d','o','l','e']); await p.mouse.down(); await p.mouse.up(); s = await raw();
 ok('typed indole places the skeleton', s.atoms.length===n0+9 && lab(s)==='N:2', lab(s));
 // I stereo
-await clear(); await move(200,200); await keys(['6']); await p.mouse.down(); await p.mouse.up(); s = await raw();
+await clear(); await move(200,200); await keys(['6','6']); await p.mouse.down(); await p.mouse.up(); s = await raw();
 { const tp = s.atoms.reduce((a,b)=>a.y<b.y?a:b);
   await move(tp.x,tp.y); await keys([' ','ArrowUp','o','h','Enter']); s = await raw(); let b = s.bonds[s.bonds.length-1];
   ok('up arrow while growing makes a wedge from the origin', b.stereo==='wedge' && b.a===tp.id && lab(s)==='O:1', b);
@@ -133,6 +156,39 @@ await clear(); await move(200,300); await p.mouse.down(); await move(200+30*5.2,
   await click(520,150); s = await raw(); const ring = s.atoms.slice(-6), r0 = ring[0], r1 = ring[1];
   await move((r0.px+r1.px)/2,(r0.py+r1.py)/2); await p.mouse.down(); await move((r0.px+r1.px)/2+15,(r0.py+r1.py)/2-15,8); await p.mouse.up(); s1 = await raw();
   ok('a ring bond does not move', s1.atoms.slice(-6).every((a,i)=>Math.abs(a.px-ring[i].px)<0.01 && Math.abs(a.py-ring[i].py)<0.01) && s1.atoms.length===s.atoms.length, null);
+}
+// L make room for a second substituent
+await clear(); await move(200,200); await keys(['3','6']); await click(200,200); s = await raw();
+{ const top2 = s.atoms.reduce((a,b)=>a.y<b.y?a:b);
+  await move(top2.x,top2.y); await keys([' ','Enter']); s = await raw();
+  const first2 = s.atoms[s.atoms.length-1], before2 = ang(top2,first2);
+  ok('first substituent sits on the outward axis', before2===-90, before2);
+  await move(top2.x,top2.y); await keys([' ']); s = await raw();
+  ok('second Space preview makes room', s.room && Math.round(s.room.angle)===-120 && Math.round(s.room.newAngle)===-60, s.room);
+  await keys(['Enter']); s = await raw();
+  const firstMoved = s.atoms.find(a=>a.id===first2.id), second2 = s.atoms[s.atoms.length-1];
+  ok('second Space on a ring atom gives outward-30 and outward+30', ang(top2,firstMoved)===-120 && ang(top2,second2)===-60, [ang(top2,firstMoved),ang(top2,second2)]);
+  ok('the first substituent moves to make room', Math.hypot(firstMoved.x-first2.x,firstMoved.y-first2.y)>1, [first2,firstMoved]);
+  await undo(); s = await raw();
+  const restored = s.atoms.find(a=>a.id===first2.id);
+  ok('one undo removes the new bond and restores the first', s.atoms.length===7 && !s.atoms.some(a=>a.id===second2.id) && ang(top2,restored)===-90, [s.atoms.length,ang(top2,restored)]);
+  await move(top2.x,top2.y); await keys([' ']); s = await raw();
+  await keys(['ArrowRight']); s = await raw();
+  ok('turning the new bond with an arrow restores the first', s.room===null, s.room);
+  await keys(['Enter']); s = await raw();
+  const firstAfter = s.atoms.find(a=>a.id===first2.id), turned = s.atoms[s.atoms.length-1];
+  ok('turned bond leaves the first on the outward axis', ang(top2,firstAfter)===-90 && ang(top2,turned)!==-120 && ang(top2,turned)!==-60, [ang(top2,firstAfter),ang(top2,turned)]);
+}
+// M off-axis first substituent keeps the mirror rule
+await clear(); await move(200,200); await keys(['3','6']); await click(200,200); s = await raw();
+{ const top3 = s.atoms.reduce((a,b)=>a.y<b.y?a:b);
+  await move(top3.x,top3.y); await keys([' ','ArrowLeft','Enter']); s = await raw();
+  const first3 = s.atoms[s.atoms.length-1], a3 = ang(top3,first3);
+  await move(top3.x,top3.y); await keys([' ']); s = await raw();
+  ok('off-axis first substituent makes no room', s.room===null, s.room);
+  await keys(['Enter']); s = await raw();
+  const second3 = s.atoms[s.atoms.length-1], kept3 = s.atoms.find(a=>a.id===first3.id);
+  ok('off-axis first substituent still mirrors with nothing moved', a3===-120 && ang(top3,second3)===-60 && kept3.x===first3.x && kept3.y===first3.y, [a3,ang(top3,second3),kept3,first3]);
 }
 } catch (e) { res.push('FAIL threw ' + String(e)); }
 res.push('errors ' + JSON.stringify(errs));

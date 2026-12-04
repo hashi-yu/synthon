@@ -23,6 +23,7 @@ public enum EditorKey: Hashable, Sendable {
     case letter(Character)
     case digit(Int)
     case space
+    case minus
     case equals
     case hash
     case returnKey
@@ -65,13 +66,38 @@ public struct RingVertex: Hashable, Sendable {
 public struct RingPlan: Hashable, Sendable {
     public var vertices: [RingVertex]
     public var aromatic: Bool
+    /// Set when the plan places one bond instead of a ring.
+    public var order: BondOrder?
 
-    public init(vertices: [RingVertex], aromatic: Bool) {
+    public init(vertices: [RingVertex], aromatic: Bool, order: BondOrder? = nil) {
         self.vertices = vertices
         self.aromatic = aromatic
+        self.order = order
     }
 
     public var size: Int { vertices.count }
+}
+
+/// What a click on empty canvas places. One value instead of separate ring
+/// size and aromatic flags.
+public enum Placement: Hashable, Sendable {
+    case bond(BondOrder)
+    case ring(size: Int, aromatic: Bool)
+
+    public var isBond: Bool {
+        if case .bond = self { return true }
+        return false
+    }
+
+    public var name: String {
+        switch self {
+        case .bond(.single): return "single bond"
+        case .bond(.double): return "double bond"
+        case .bond(.triple): return "triple bond"
+        case .ring(6, true): return "benzene"
+        case .ring(let size, _): return "\(size)-ring"
+        }
+    }
 }
 
 public enum EditorHit: Hashable, Sendable {
@@ -299,8 +325,7 @@ public struct EditorState: Sendable {
     public var document: Document
     public var undoStack: [Document]
     public var redoStack: [Document]
-    public var ringSize: Int
-    public var ringAromatic: Bool
+    public var placement: Placement
     public var pointer: Point2D
     public var hover: EditorHit
     public var hotAtom: AtomID?
@@ -312,8 +337,7 @@ public struct EditorState: Sendable {
         document: Document = Document(),
         undoStack: [Document] = [],
         redoStack: [Document] = [],
-        ringSize: Int = 6,
-        ringAromatic: Bool = true,
+        placement: Placement = .bond(.single),
         pointer: Point2D = Point2D(x: -999, y: -999),
         hover: EditorHit = .none,
         hotAtom: AtomID? = nil,
@@ -324,8 +348,7 @@ public struct EditorState: Sendable {
         self.document = document
         self.undoStack = undoStack
         self.redoStack = redoStack
-        self.ringSize = ringSize
-        self.ringAromatic = ringAromatic
+        self.placement = placement
         self.pointer = pointer
         self.hover = hover
         self.hotAtom = hotAtom
@@ -422,7 +445,8 @@ public enum TypedPreview: Sendable {
         points: [PreviewPoint],
         alternatives: [Point2D],
         label: [String]?,
-        labelLayout: LabelLayout?
+        labelLayout: LabelLayout?,
+        room: RoomPreview?
     )
     case skeleton(
         atom: AtomID,
@@ -433,6 +457,40 @@ public enum TypedPreview: Sendable {
         alternatives: [Point2D],
         attachmentCount: Int
     )
+}
+
+/// The rigid move that turns an existing substituent aside while the typed
+/// preview grows a new bond. `document` carries the moved positions for drawing
+/// and for the one undo step the commit records.
+public struct RoomPreview: Hashable, Sendable {
+    public var pivot: AtomID
+    public var substituent: AtomID
+    public var pivotPoint: Point2D
+    public var substituentPoint: Point2D
+    public var newPoint: Point2D
+    public var angle: Double
+    public var newAngle: Double
+    public var document: Document
+
+    public init(
+        pivot: AtomID,
+        substituent: AtomID,
+        pivotPoint: Point2D,
+        substituentPoint: Point2D,
+        newPoint: Point2D,
+        angle: Double,
+        newAngle: Double,
+        document: Document
+    ) {
+        self.pivot = pivot
+        self.substituent = substituent
+        self.pivotPoint = pivotPoint
+        self.substituentPoint = substituentPoint
+        self.newPoint = newPoint
+        self.angle = angle
+        self.newAngle = newAngle
+        self.document = document
+    }
 }
 
 public struct NamingPreview: Hashable, Sendable {
@@ -501,6 +559,7 @@ public struct EditorPreview: Sendable {
     public var ringPlan: RingPlan?
     public var pen: PenPreview?
     public var typed: TypedPreview?
+    public var room: RoomPreview?
     public var naming: NamingPreview?
     public var tune: TunePreview?
     public var hint: String
@@ -510,6 +569,7 @@ public struct EditorPreview: Sendable {
         ringPlan: RingPlan? = nil,
         pen: PenPreview? = nil,
         typed: TypedPreview? = nil,
+        room: RoomPreview? = nil,
         naming: NamingPreview? = nil,
         tune: TunePreview? = nil,
         hint: String = ""
@@ -518,6 +578,7 @@ public struct EditorPreview: Sendable {
         self.ringPlan = ringPlan
         self.pen = pen
         self.typed = typed
+        self.room = room
         self.naming = naming
         self.tune = tune
         self.hint = hint

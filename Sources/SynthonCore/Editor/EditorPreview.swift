@@ -43,6 +43,9 @@ extension Editor {
 
         if case .typing = state.mode {
             result.typed = typedPreview(state, scale)
+            if case .sprout(_, _, _, _, _, let room) = result.typed {
+                result.room = room
+            }
         }
 
         if case .naming(let naming) = state.mode {
@@ -98,7 +101,8 @@ extension Editor {
             return .replace(atom: typing.atom, label: parsed.label, layout: layout, bad: !fits)
         }
 
-        let chain = chainFrom(atom: typing.atom, segments: typing.segments, state, zoom)
+        let room = roomPreview(atom: typing.atom, atomPoint: atomPoint, first: typing.segments.first, state: state)
+        let chain = chainFrom(atom: typing.atom, segments: typing.segments, room: room, state)
         guard let tip = chain.points.last else { return nil }
         let previous = chain.points.count > 1 ? chain.points[chain.points.count - 2].point : atomPoint
         let layout = Chemistry.groups(
@@ -112,7 +116,8 @@ extension Editor {
             points: chain.points,
             alternatives: chain.alternatives,
             label: parsed.label,
-            labelLayout: layout
+            labelLayout: layout,
+            room: room
         )
     }
 
@@ -121,8 +126,8 @@ extension Editor {
     static func chainFrom(
         atom: AtomID,
         segments: [TypingSegment],
-        _ state: EditorState,
-        _ zoom: Double
+        room: RoomPreview? = nil,
+        _ state: EditorState
     ) -> ChainResult {
         guard let atomPoint = EditorDocument.worldPosition(state.document, atom) else {
             return ChainResult(points: [], alternatives: [])
@@ -137,17 +142,27 @@ extension Editor {
             let options: [Double]
             let defaultValue: Int
             if index == 0 {
-                var candidates = EditorGeometry.sproutCandidates(state.document, atom, zoom: zoom)
+                var candidates = EditorGeometry.sproutCandidates(state.document, atom)
                 if candidates.isEmpty {
                     candidates = [EditorGeometry.SproutCandidate(
                         point: EditorGeometry.point(atomPoint, angle: 0, length: length),
                         angle: 0
                     )]
                 }
-                options = candidates.map { EditorGeometry.normalizedAngle($0.angle) }
-                    .sorted()
-                let firstAngle = EditorGeometry.normalizedAngle(candidates[0].angle)
-                defaultValue = options.firstIndex(where: { abs($0 - firstAngle) < 1e-9 }) ?? 0
+                var sortedOptions = candidates.map { EditorGeometry.normalizedAngle($0.angle) }
+                if let room {
+                    let target = EditorGeometry.normalizedAngle(room.newAngle)
+                    if !sortedOptions.contains(where: { abs($0 - target) < 1e-9 }) {
+                        sortedOptions.append(target)
+                    }
+                    sortedOptions.sort()
+                    defaultValue = sortedOptions.firstIndex(where: { abs($0 - target) < 1e-9 }) ?? 0
+                } else {
+                    sortedOptions.sort()
+                    let firstAngle = EditorGeometry.normalizedAngle(candidates[0].angle)
+                    defaultValue = sortedOptions.firstIndex(where: { abs($0 - firstAngle) < 1e-9 }) ?? 0
+                }
+                options = sortedOptions
             } else {
                 let base = previousAngle ?? 0
                 options = [
@@ -181,6 +196,100 @@ extension Editor {
         return ChainResult(points: points, alternatives: alternatives)
     }
 
+    /// When the atom has two skeleton bonds and one substituent on the outward
+    /// axis, growing a bond makes room: the substituent turns aside and the new
+    /// bond takes the other slot. Returns the rigid move, or nil.
+    static func roomPreview(
+        atom: AtomID,
+        atomPoint: Point2D,
+        first: TypingSegment?,
+        state: EditorState
+    ) -> RoomPreview? {
+        guard let first, first.order == .single, first.turn == 0 else { return nil }
+        let bonds = EditorDocument.bonds(of: state.document, atom)
+        guard bonds.count == 3 else { return nil }
+
+        struct Entry {
+            var bond: Bond
+            var neighbor: AtomID
+            var angle: Double
+        }
+        var entries: [Entry] = []
+        for bond in bonds {
+            let neighbor = bond.a == atom ? bond.b : bond.a
+            guard let point = EditorDocument.worldPosition(state.document, neighbor) else { return nil }
+            entries.append(Entry(bond: bond, neighbor: neighbor, angle: EditorGeometry.angle(atomPoint, point)))
+        }
+
+        struct Candidate {
+            var index: Int
+            var outward: Double
+            var inRing: Bool
+            var score: Double
+        }
+        var best: Candidate?
+        for (index, entry) in entries.enumerated() {
+            let j = (index + 1) % 3
+            let k = (index + 2) % 3
+            let d = EditorGeometry.normalizedAngle(entries[k].angle - entries[j].angle)
+            let gap = d > .pi ? d : EditorGeometry.twoPi - d
+            let start = d > .pi ? entries[j].angle : entries[k].angle
+            let outward = EditorGeometry.normalizedAngle(start + gap / 2)
+            guard EditorGeometry.angleDifference(entry.angle, outward) <= EditorGeometry.radians(1) else { continue }
+            let inner = EditorGeometry.angleDifference(entries[j].angle, entries[k].angle)
+            let tune = tuneStart(entry.bond.id, at: atomPoint, grabbed: entry.neighbor, state)
+            let candidate = Candidate(
+                index: index,
+                outward: outward,
+                inRing: tune == nil,
+                score: abs(inner - EditorGeometry.radians(120))
+            )
+            if best == nil
+                || (best!.inRing && !candidate.inRing)
+                || (best!.inRing == candidate.inRing && candidate.score < best!.score) {
+                best = candidate
+            }
+        }
+        guard let best, !best.inRing else { return nil }
+        let entry = entries[best.index]
+        guard let tune = tuneStart(entry.bond.id, at: atomPoint, grabbed: entry.neighbor, state) else {
+            return nil
+        }
+
+        let minus = (sub: best.outward - EditorGeometry.radians(30), fresh: best.outward + EditorGeometry.radians(30))
+        let plus = (sub: best.outward + EditorGeometry.radians(30), fresh: best.outward - EditorGeometry.radians(30))
+        let turnMinus = EditorGeometry.angleDifference(entry.angle, minus.sub)
+        let turnPlus = EditorGeometry.angleDifference(entry.angle, plus.sub)
+        let slot = turnPlus + 1e-9 < turnMinus ? plus : minus
+        let delta = slot.sub - entry.angle
+        let c = cos(delta)
+        let s = sin(delta)
+
+        var positions: [AtomID: Point2D] = [:]
+        for id in tune.atoms {
+            guard let base = tune.base[id] else { continue }
+            let dx = base.x - atomPoint.x
+            let dy = base.y - atomPoint.y
+            positions[id] = Point2D(
+                x: atomPoint.x + dx * c - dy * s,
+                y: atomPoint.y + dx * s + dy * c
+            )
+        }
+        guard let substituentPoint = positions[entry.neighbor] else { return nil }
+        var moved = state.document
+        apply(positions, &moved)
+        return RoomPreview(
+            pivot: atom,
+            substituent: entry.neighbor,
+            pivotPoint: atomPoint,
+            substituentPoint: substituentPoint,
+            newPoint: EditorGeometry.point(atomPoint, angle: slot.fresh, length: EditorDocument.bondLength),
+            angle: slot.sub,
+            newAngle: slot.fresh,
+            document: moved
+        )
+    }
+
     static func skeletonPreview(
         atom: AtomID,
         atomPoint: Point2D,
@@ -200,7 +309,7 @@ extension Editor {
         var back: Double?
 
         if !typing.segments.isEmpty {
-            let chain = chainFrom(atom: atom, segments: typing.segments, state, zoom)
+            let chain = chainFrom(atom: atom, segments: typing.segments, state)
             points = chain.points
             alternatives = chain.alternatives
             guard let last = points.last else { return nil }
@@ -242,15 +351,15 @@ extension Editor {
     }
 
     static func commitTyping(_ state: inout EditorState, _ zoom: Double) {
-        guard case .typing = state.mode, let preview = typedPreview(state, zoom) else {
-            state.mode = .idle
-            return
-        }
+        guard case .typing = state.mode else { return }
+        let preview = typedPreview(state, zoom)
         state.mode = .idle
+        guard let preview else { return }
 
         switch preview {
-        case .sprout(let atom, let points, _, let label, _):
+        case .sprout(let atom, let points, _, let label, _, let room):
             pushUndo(&state)
+            if let room { state.document = room.document }
             var from = atom
             for (index, point) in points.enumerated() {
                 let moleculeID = EditorDocument.moleculeID(state.document, containing: from)
@@ -310,7 +419,6 @@ extension Editor {
             guard EditorDocument.atom(state.document, atom)?.tokens != label else { return }
             pushUndo(&state)
             setTokens(atom, label, &state)
-            state.hotAtom = nil
         }
     }
 
@@ -345,7 +453,7 @@ extension Editor {
                 : "Release to commit. Drag back to remove"
         }
 
-        let ringName = state.ringAromatic && state.ringSize == 6 ? "benzene" : "\(state.ringSize)-ring"
+        let placementName = state.placement.name
         switch state.hover {
         case .atom:
             return "Type to replace. Space grows a bond (n, ␣ome, ␣␣oh, =o, ␣#n). Delete removes"
@@ -354,7 +462,7 @@ extension Editor {
         case .ring:
             return "Click to add or remove alternating double bonds"
         case .stamp(_, let how):
-            return "Click to place \(ringName). Number keys 3–8 change the ring size"
+            return "Click to place a \(placementName). Number keys 1–8 choose a bond or ring"
                 + (how == .free ? ". Drag for a chain" : "")
         case .reactionHandle:
             return "Drag the arrow handle to create a reaction step"
@@ -362,8 +470,8 @@ extension Editor {
             return "Click to edit the reagents"
         case .none:
             return state.document.molecules.isEmpty
-                ? "Click for a ring, drag for a chain, type a name for a skeleton"
-                : "Drag from an atom / click beside a bond / ⌥drag duplicate, ⌘drag move"
+                ? "Click to place a \(placementName). Drag for a chain, type a name for a skeleton"
+                : "Now placing a \(placementName). Drag from an atom / click beside a bond / ⌥drag duplicate, ⌘drag move"
         }
     }
 }

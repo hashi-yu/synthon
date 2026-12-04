@@ -10,6 +10,7 @@ extension Editor {
         phase: PenPhase,
         _ state: inout EditorState
     ) {
+        state.hotAtom = nil
         state.mode = .pen(PenState(
             phase: phase,
             nodes: [atomID],
@@ -51,7 +52,7 @@ extension Editor {
             }
         } else {
             let ideal = EditorGeometry.idealDirections(state.document, tip)
-            ideal.ideal.forEach { directions.append(($0, 6)) }
+            ideal.ideal.forEach { directions.append(($0, 6 * EditorGeometry.structuralScale)) }
             for index in 0..<12 {
                 let angle = EditorGeometry.radians(30 * Double(index))
                 if ideal.angles.allSatisfy({ EditorGeometry.angleDifference($0, angle) >= EditorGeometry.radians(50) }),
@@ -255,7 +256,7 @@ extension Editor {
         for index in ids.indices {
             let next = ids[(index + 1) % ids.count]
             if EditorDocument.bondBetween(state.document, ids[index], next) == nil {
-                EditorDocument.addBond(&state.document, from: ids[index], to: next)
+                EditorDocument.addBond(&state.document, from: ids[index], to: next, order: plan.order ?? .single)
             }
         }
         if plan.aromatic {

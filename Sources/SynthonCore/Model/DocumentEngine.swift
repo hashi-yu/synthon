@@ -8,8 +8,9 @@ public enum RingAttachment: Hashable, Sendable {
 
 public enum DocumentEngine {
     public static let bondLength: Double = 36
-    public static let atomHitRadius: Double = 12
-    public static let bondHitRadius: Double = 6
+    public static let prototypeBondLength: Double = 34
+    /// Scale the prototype's structural distances to the 36-point bond length.
+    public static var structuralScale: Double { bondLength / prototypeBondLength }
     public static let defaultSnap: Double = 14
     public static let chainSnap: Double = 18
 
@@ -21,38 +22,6 @@ public enum DocumentEngine {
             maxX: box.maxX + 40,
             maxY: box.midY + 10
         )
-    }
-
-    public static func hitTest(
-        _ document: Document,
-        at point: Point2D,
-        layout: SchemeLayout? = nil
-    ) -> HitTarget {
-        for molecule in document.molecules where !molecule.atoms.isEmpty {
-            if let atom = molecule.atomNear(point, within: atomHitRadius) {
-                return .atom(atom.id)
-            }
-            if let bond = molecule.bondNear(point, within: bondHitRadius) {
-                return .bond(bond.id)
-            }
-            if reactionHandleFrame(for: molecule).contains(point) {
-                return .reactionHandle(molecule.id)
-            }
-        }
-
-        let resolved = layout ?? SchemeAutoLayout.layout(document).layout
-        for arrow in document.arrows {
-            guard let geometry = resolved.arrows[arrow.id] else { continue }
-            let box = BoundingBox(
-                minX: min(geometry.start.x, geometry.end.x) - 8,
-                minY: geometry.start.y - 34,
-                maxX: max(geometry.start.x, geometry.end.x) + 8,
-                maxY: geometry.start.y + 34
-            )
-            if box.contains(point) { return .reactionArrow(arrow.id) }
-        }
-
-        return .empty
     }
 
     public static func addBond(
@@ -100,56 +69,6 @@ public enum DocumentEngine {
             molecule.bonds.append(Bond(a: first, b: second, order: order, stereo: stereo))
         }
         document.molecules[index] = molecule
-        return document
-    }
-
-    public static func addChain(
-        _ document: Document,
-        points: [Point2D],
-        order: BondOrder = .single,
-        snapRadius: Double = chainSnap
-    ) -> Document {
-        guard points.count >= 2 else { return document }
-        var document = document
-        var moleculeIndex: Int
-        var currentAtom: AtomID
-
-        if let hit = atomHit(in: document, near: points[0], within: snapRadius) {
-            moleculeIndex = hit.moleculeIndex
-            currentAtom = hit.atomID
-        } else {
-            var molecule = Molecule(origin: points[0])
-            let atom = Atom(localPosition: .zero)
-            molecule.atoms = [atom]
-            document.molecules.append(molecule)
-            moleculeIndex = document.molecules.count - 1
-            currentAtom = atom.id
-        }
-
-        for point in points.dropFirst() {
-            guard let currentWorld = document.molecules[moleculeIndex].worldPosition(of: currentAtom) else { break }
-            if point.distance(to: currentWorld) < 4 { continue }
-
-            var nextAtom: AtomID?
-            if let hit = atomHit(in: document, near: point, within: snapRadius), hit.atomID != currentAtom {
-                if hit.moleculeIndex != moleculeIndex {
-                    moleculeIndex = merge(&document, molecule: hit.moleculeIndex, into: moleculeIndex)
-                }
-                nextAtom = hit.atomID
-            }
-            if nextAtom == nil {
-                var molecule = document.molecules[moleculeIndex]
-                nextAtom = appendAtom(to: &molecule, world: point)
-                document.molecules[moleculeIndex] = molecule
-            }
-            guard let next = nextAtom else { break }
-            if document.molecules[moleculeIndex].bond(between: currentAtom, and: next) == nil {
-                document.molecules[moleculeIndex].bonds.append(Bond(a: currentAtom, b: next, order: order))
-            }
-            currentAtom = next
-        }
-
-        document.removeDanglingArrows()
         return document
     }
 
@@ -257,71 +176,6 @@ public enum DocumentEngine {
         return Point2D(x: -direction.y, y: direction.x)
     }
 
-    public static func aromatize(_ document: Document, ring: [AtomID]) -> Document {
-        guard ring.count >= 3,
-              var molecule = document.molecules.first(where: { candidate in
-                  ring.allSatisfy { candidate.atom($0) != nil }
-              }) else { return document }
-        let pairs = zip(ring, ring.dropFirst() + [ring[0]])
-        let bonds = pairs.compactMap { molecule.bond(between: $0.0, and: $0.1) }
-        guard bonds.count == ring.count else { return document }
-
-        let doubles = bonds.enumerated().filter { $0.element.order == .double }.map(\.offset)
-        let alternatingTriple = bonds.count % 2 == 0
-            && doubles.count == bonds.count / 2
-            && Set(doubles.map { $0 % 2 }).count == 1
-
-        for (index, bond) in bonds.enumerated() {
-            guard let position = molecule.bonds.firstIndex(where: { $0.id == bond.id }) else { continue }
-            if alternatingTriple {
-                molecule.bonds[position].order = .single
-            } else {
-                let parity = doubles.first.map { $0 % 2 } ?? 0
-                molecule.bonds[position].order = index % 2 == parity ? .double : .single
-            }
-        }
-        return document.replacing(molecule)
-    }
-
-    public static func aromatizeRing(_ document: Document, containing atomID: AtomID) -> Document {
-        guard let molecule = document.molecule(containing: atomID),
-              let ring = molecule.ring(containing: atomID, size: 6) else { return document }
-        return aromatize(document, ring: ring)
-    }
-
-    public static func cycleBondOrder(_ document: Document, bond bondID: BondID) -> Document {
-        guard let index = document.molecules.firstIndex(where: { $0.bond(bondID) != nil }),
-              let position = document.molecules[index].bonds.firstIndex(where: { $0.id == bondID }) else { return document }
-        var document = document
-        var bond = document.molecules[index].bonds[position]
-        bond.order = bond.order.nextCycled
-        if bond.order != .single { bond.stereo = .none }
-        document.molecules[index].bonds[position] = bond
-        return document
-    }
-
-    public static func setBondOrder(_ document: Document, bond bondID: BondID, order: BondOrder) -> Document {
-        guard let index = document.molecules.firstIndex(where: { $0.bond(bondID) != nil }),
-              let position = document.molecules[index].bonds.firstIndex(where: { $0.id == bondID }) else { return document }
-        var document = document
-        document.molecules[index].bonds[position].order = order
-        if order != .single {
-            document.molecules[index].bonds[position].stereo = .none
-        }
-        return document
-    }
-
-    public static func setBondStereo(_ document: Document, bond bondID: BondID, stereo: BondStereo) -> Document {
-        guard let index = document.molecules.firstIndex(where: { $0.bond(bondID) != nil }),
-              let position = document.molecules[index].bonds.firstIndex(where: { $0.id == bondID }) else { return document }
-        var document = document
-        var bond = document.molecules[index].bonds[position]
-        bond.stereo = stereo
-        if stereo != .none { bond.order = .single }
-        document.molecules[index].bonds[position] = bond
-        return document
-    }
-
     public static func setAtomTokens(_ document: Document, atom atomID: AtomID, tokens: [String]?) -> Document {
         guard let moleculeIndex = document.molecules.firstIndex(where: { $0.atom(atomID) != nil }),
               let atomIndex = document.molecules[moleculeIndex].atomIndex(atomID) else { return document }
@@ -362,22 +216,6 @@ public enum DocumentEngine {
         }
         document.molecules = document.molecules.flatMap(splitDisconnected)
         document.removeDanglingArrows()
-        return document
-    }
-
-    public static func moveAtom(_ document: Document, atom atomID: AtomID, to world: Point2D) -> Document {
-        guard let moleculeIndex = document.molecules.firstIndex(where: { $0.atom(atomID) != nil }),
-              let atomIndex = document.molecules[moleculeIndex].atomIndex(atomID) else { return document }
-        var document = document
-        document.molecules[moleculeIndex].atoms[atomIndex].localPosition =
-            world - document.molecules[moleculeIndex].origin
-        return document
-    }
-
-    public static func moveMolecule(_ document: Document, molecule moleculeID: MoleculeID, by delta: Point2D) -> Document {
-        guard let index = document.moleculeIndex(moleculeID) else { return document }
-        var document = document
-        document.molecules[index].origin += delta
         return document
     }
 
@@ -461,22 +299,6 @@ public enum DocumentEngine {
         let atom = Atom(localPosition: molecule.localPoint(fromWorld: world))
         molecule.atoms.append(atom)
         return atom.id
-    }
-
-    /// Folds `otherIndex` into `targetIndex`, rebasing local coordinates so the
-    /// merged molecule keeps every atom at its current world position.
-    private static func merge(_ document: inout Document, molecule otherIndex: Int, into targetIndex: Int) -> Int {
-        guard otherIndex != targetIndex else { return targetIndex }
-        let targetOrigin = document.molecules[targetIndex].origin
-        var other = document.molecules[otherIndex]
-        let shift = other.origin - targetOrigin
-        for index in other.atoms.indices {
-            other.atoms[index].localPosition += shift
-        }
-        document.molecules[targetIndex].atoms.append(contentsOf: other.atoms)
-        document.molecules[targetIndex].bonds.append(contentsOf: other.bonds)
-        document.molecules.remove(at: otherIndex)
-        return otherIndex < targetIndex ? targetIndex - 1 : targetIndex
     }
 
     private static func atomHit(
