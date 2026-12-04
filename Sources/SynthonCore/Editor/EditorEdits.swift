@@ -10,6 +10,7 @@ extension Editor {
         phase: PenPhase,
         _ state: inout EditorState
     ) {
+        state.hotAtom = nil
         state.mode = .pen(PenState(
             phase: phase,
             nodes: [atomID],

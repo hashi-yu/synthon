@@ -420,7 +420,6 @@ extension Editor {
             guard EditorDocument.atom(state.document, atom)?.tokens != label else { return }
             pushUndo(&state)
             setTokens(atom, label, &state)
-            state.hotAtom = nil
         }
     }
 

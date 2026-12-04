@@ -156,7 +156,11 @@ public enum Editor {
             if made {
                 startPen(tip, startCreated: nil, at: point, phase: .latch, &state)
             }
-            state.hover = hit(state, at: point, zoom: zoom)
+            if case .pen = state.mode {
+                state.hover = .none
+            } else {
+                state.hover = hit(state, at: point, zoom: zoom)
+            }
             return
         }
 
@@ -536,7 +540,7 @@ public enum Editor {
             }
         }
 
-        guard let target, !state.document.molecules.isEmpty else { return false }
+        guard let target, EditorDocument.atom(state.document, target) != nil else { return false }
         state.mode = .typing(TypingState(
             atom: target,
             segments: order.map { [TypingSegment(order: $0)] } ?? []

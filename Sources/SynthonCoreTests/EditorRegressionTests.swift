@@ -951,6 +951,62 @@ private final class Sequence {
             decode(45, "ん", false) == .letter("n"),
             String(describing: decode(45, "ん", false))
         )
+
+        // Q the hot pen tip stays the typing target until an event clears it.
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["1"])
+        editor.down(200, 200)
+        editor.move(236, 200)
+        editor.up(236, 200)
+        s = editor.snapshot
+        report.verify(
+            "a short release leaves the pen committed and the pointer off the tip",
+            s.atoms.count >= 2 && !editor.isPenActive && editor.hoverName != "atom",
+            "\(s.atoms.count) \(editor.modeName) \(editor.hoverName)"
+        )
+        editor.keys(["n", "Enter"])
+        s = editor.snapshot
+        report.verify(
+            "the first typed letter replaces the hot tip",
+            s.atoms.last?.label == "N",
+            s.labels
+        )
+        editor.keys(["o", "Enter"])
+        s = editor.snapshot
+        report.verify(
+            "the hot tip stays the typing target for the next letter",
+            s.atoms.last?.label == "O",
+            s.labels
+        )
+
+        editor.clear()
+        editor.move(250, 240)
+        editor.keys(["1"])
+        editor.click(250, 240)
+        editor.click(250, 240)
+        report.verify("clicking an atom latches the pen", editor.isPenLatched, editor.modeName)
+        editor.click(250, 262)
+        s = editor.snapshot
+        report.verify(
+            "a committing latch click rearms with no hover",
+            editor.isPenLatched && s.atoms.count == 3 && editor.hoverName == "none",
+            "\(s.atoms.count) \(editor.modeName) \(editor.hoverName)"
+        )
+        editor.click(250, 262)
+        report.verify(
+            "clicking again stops the latch",
+            !editor.isPenActive && editor.hoverName == "bond",
+            "\(editor.modeName) \(editor.hoverName)"
+        )
+        let beforeLatch = editor.snapshot.labels
+        editor.keys(["n", "Enter"])
+        s = editor.snapshot
+        report.verify(
+            "typing after stopping the latch does not relabel the tip",
+            s.labels == beforeLatch && !editor.isTyping,
+            "\(s.labels) \(editor.modeName)"
+        )
     }
 
     private func edgePoint(_ a: AtomView, _ b: AtomView, _ offset: Double) -> Point2D {
