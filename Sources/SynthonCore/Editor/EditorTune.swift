@@ -2,7 +2,7 @@ import Foundation
 
 extension Editor {
     /// The prototype works at `L` = 34 px; the app works at 36 pt.
-    static let tuneScale = 36.0 / 34.0
+    static let tuneScale = EditorGeometry.structuralScale
     static let minimumTuneLength = 8.0 * tuneScale
     static let tuneLengthTolerance = 4.5 * tuneScale
     static let tuneAngleTolerance = 4.0 * .pi / 180

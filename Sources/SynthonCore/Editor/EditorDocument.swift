@@ -174,6 +174,8 @@ enum EditorDocument {
 /// Pure geometry shared by hit testing, plans, and the pen.
 enum EditorGeometry {
     static let twoPi = Double.pi * 2
+    /// The prototype's 34-unit geometry rebased to the 36-point bond length.
+    static let structuralScale = DocumentEngine.bondLength / 34.0
 
     static func radians(_ degrees: Double) -> Double { degrees * .pi / 180 }
 
@@ -454,7 +456,7 @@ enum EditorGeometry {
         var angle: Double
     }
 
-    static func sproutCandidates(_ document: Document, _ atomID: AtomID, zoom: Double) -> [SproutCandidate] {
+    static func sproutCandidates(_ document: Document, _ atomID: AtomID) -> [SproutCandidate] {
         guard let origin = EditorDocument.worldPosition(document, atomID) else { return [] }
         let directions = idealDirections(document, atomID)
         let existing = directions.angles
@@ -486,7 +488,7 @@ enum EditorGeometry {
         rest.sort {
             angleDifference($0.angle, first[0].angle) < angleDifference($1.angle, first[0].angle)
         }
-        return (first + rest).filter { open($0) > 7 / zoom }
+        return (first + rest).filter { open($0) > 7 * structuralScale }
     }
 
     // MARK: - Hit

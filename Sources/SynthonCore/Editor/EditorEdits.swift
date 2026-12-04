@@ -52,7 +52,7 @@ extension Editor {
             }
         } else {
             let ideal = EditorGeometry.idealDirections(state.document, tip)
-            ideal.ideal.forEach { directions.append(($0, 6)) }
+            ideal.ideal.forEach { directions.append(($0, 6 * EditorGeometry.structuralScale)) }
             for index in 0..<12 {
                 let angle = EditorGeometry.radians(30 * Double(index))
                 if ideal.angles.allSatisfy({ EditorGeometry.angleDifference($0, angle) >= EditorGeometry.radians(50) }),

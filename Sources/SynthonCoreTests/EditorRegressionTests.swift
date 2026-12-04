@@ -600,7 +600,7 @@ private final class Sequence {
         s1 = editor.snapshot
         report.verify(
             "shift arrow changes the length one point per press",
-            abs(span(s1, 2, 3) - 39) < 0.01 && abs(span(s1, 3, 4) - 36) < 0.01,
+            abs(span(s1, 2, 3) - (36 + 3 * 36.0 / 34.0)) < 0.01 && abs(span(s1, 3, 4) - 36) < 0.01,
             "\(span(s1, 2, 3))"
         )
 
@@ -1007,6 +1007,57 @@ private final class Sequence {
             s.labels == beforeLatch && !editor.isTyping,
             "\(s.labels) \(editor.modeName)"
         )
+
+        // R screen thresholds divide by zoom; structural clearances do not.
+        editor.clear()
+        editor.zoom = 1
+        editor.move(250, 240)
+        editor.down(250, 240)
+        editor.up(250, 240)
+        editor.zoom = 2
+        editor.move(250, 240)
+        editor.down(250, 240)
+        editor.move(247, 240)
+        editor.up(247, 240)
+        report.verify(
+            "the latch threshold is four screen points at any zoom",
+            !editor.isPenActive && editor.hoverName == "atom",
+            "\(editor.modeName) \(editor.hoverName)"
+        )
+        editor.zoom = 1
+
+        let centerAtom = Atom(localPosition: .zero)
+        let rightAtom = Atom(localPosition: Point2D(x: 36, y: 0))
+        let upperRightAtom = Atom(localPosition: Point2D(x: 18, y: 31.176))
+        let leftAtom = Atom(localPosition: Point2D(x: -36, y: 0))
+        let lowerLeftAtom = Atom(localPosition: Point2D(x: -18, y: -31.176))
+        let blockerAtom = Atom(localPosition: Point2D(x: -21, y: 36.373))
+        let crowded = Molecule(
+            atoms: [centerAtom, rightAtom, upperRightAtom, leftAtom, lowerLeftAtom, blockerAtom],
+            bonds: [
+                Bond(a: centerAtom.id, b: rightAtom.id),
+                Bond(a: centerAtom.id, b: upperRightAtom.id),
+                Bond(a: centerAtom.id, b: leftAtom.id),
+                Bond(a: centerAtom.id, b: lowerLeftAtom.id)
+            ]
+        )
+        editor.state = EditorState(document: Document(molecules: [crowded]))
+        editor.zoom = 2
+        editor.move(0, 0)
+        editor.keys([" "])
+        let sproutPreview = Editor.preview(editor.state, zoom: editor.zoom).typed
+        if case .sprout(_, let points, _, _, _, _) = sproutPreview {
+            let first = points.first?.point
+            report.verify(
+                "sprout clearance stays structural at zoom",
+                first.map { abs($0.x - 18) < 0.1 && abs($0.y + 31.176) < 0.1 } ?? false,
+                String(describing: first)
+            )
+        } else {
+            report.verify("sprout clearance stays structural at zoom", false, "no sprout preview")
+        }
+        editor.zoom = 1
+        editor.state = EditorState()
     }
 
     private func edgePoint(_ a: AtomView, _ b: AtomView, _ offset: Double) -> Point2D {

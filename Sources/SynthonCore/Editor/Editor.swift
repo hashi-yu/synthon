@@ -247,7 +247,7 @@ public enum Editor {
         switch state.mode {
         case .pen(let pen):
             guard pen.phase == .drag else { return }
-            if pen.moved < 4 && pen.steps.isEmpty && pen.created.isEmpty {
+            if pen.moved < 4 / zoom && pen.steps.isEmpty && pen.created.isEmpty {
                 var latched = pen
                 latched.phase = .latch
                 state.mode = .pen(latched)
@@ -318,7 +318,7 @@ public enum Editor {
                 let shifted = modifiers.contains(.shift)
                 if tuneKey(
                     angleDelta: shifted ? 0 : sign * EditorGeometry.radians(1),
-                    lengthDelta: shifted ? sign : 0,
+                    lengthDelta: shifted ? sign * tuneScale : 0,
                     keep: modifiers.contains(.option),
                     &state,
                     zoom

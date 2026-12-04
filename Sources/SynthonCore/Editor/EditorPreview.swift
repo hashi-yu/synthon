@@ -102,7 +102,7 @@ extension Editor {
         }
 
         let room = roomPreview(atom: typing.atom, atomPoint: atomPoint, first: typing.segments.first, state: state)
-        let chain = chainFrom(atom: typing.atom, segments: typing.segments, room: room, state, zoom)
+        let chain = chainFrom(atom: typing.atom, segments: typing.segments, room: room, state)
         guard let tip = chain.points.last else { return nil }
         let previous = chain.points.count > 1 ? chain.points[chain.points.count - 2].point : atomPoint
         let layout = Chemistry.groups(
@@ -127,8 +127,7 @@ extension Editor {
         atom: AtomID,
         segments: [TypingSegment],
         room: RoomPreview? = nil,
-        _ state: EditorState,
-        _ zoom: Double
+        _ state: EditorState
     ) -> ChainResult {
         guard let atomPoint = EditorDocument.worldPosition(state.document, atom) else {
             return ChainResult(points: [], alternatives: [])
@@ -143,7 +142,7 @@ extension Editor {
             let options: [Double]
             let defaultValue: Int
             if index == 0 {
-                var candidates = EditorGeometry.sproutCandidates(state.document, atom, zoom: zoom)
+                var candidates = EditorGeometry.sproutCandidates(state.document, atom)
                 if candidates.isEmpty {
                     candidates = [EditorGeometry.SproutCandidate(
                         point: EditorGeometry.point(atomPoint, angle: 0, length: length),
@@ -310,7 +309,7 @@ extension Editor {
         var back: Double?
 
         if !typing.segments.isEmpty {
-            let chain = chainFrom(atom: atom, segments: typing.segments, state, zoom)
+            let chain = chainFrom(atom: atom, segments: typing.segments, state)
             points = chain.points
             alternatives = chain.alternatives
             guard let last = points.last else { return nil }
