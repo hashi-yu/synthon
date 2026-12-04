@@ -75,16 +75,14 @@ public enum ACSGeometry {
         return [end, back + normal * arrowHeadWidth, back - normal * arrowHeadWidth]
     }
 
-    /// Orders stereo bond endpoints so the narrow end sits on the higher-degree atom.
+    /// The narrow end always sits on `bond.a`. The prototype paints wedge and
+    /// hash from `a` to `b`, and the editor orients the bond when stereo is set.
     public static func stereoEndpoints(
         for bond: Bond,
         in molecule: Molecule
     ) -> (narrow: Point2D, wide: Point2D)? {
         guard let a = molecule.worldPosition(of: bond.a),
               let b = molecule.worldPosition(of: bond.b) else { return nil }
-        if molecule.degree(of: bond.a) >= molecule.degree(of: bond.b) {
-            return (a, b)
-        }
-        return (b, a)
+        return (a, b)
     }
 }

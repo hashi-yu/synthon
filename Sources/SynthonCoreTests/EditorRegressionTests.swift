@@ -1,0 +1,551 @@
+import Foundation
+import SynthonCore
+
+/// The 33 behavior cases from `prototype/test/regress.js`, driven through the
+/// same editor entry point the app uses.
+final class EditorRegressionChecks {
+    let report = TestReporter()
+
+    func runAll() -> Int32 {
+        print("RUN  prototype regression cases")
+        let sequence = Sequence(report: report)
+        sequence.run()
+        return report.finish()
+    }
+}
+
+private final class Sequence {
+    let report: TestReporter
+    var editor = EditorDriver()
+
+    init(report: TestReporter) {
+        self.report = report
+    }
+
+    func run() {
+        // A place
+        editor.click(150, 200)
+        var s = editor.snapshot
+        report.verify(
+            "click places benzene",
+            s.atoms.count == 6 && s.ringSizes == [6] && s.bonds.filter { $0.order == .double }.count == 3,
+            "\(s.atoms.count) atoms rings \(s.ringSizes)"
+        )
+
+        let maxX = s.atoms.map(\.point.x).max() ?? 0
+        let fuseY = (s.atoms.map(\.point.y).min() ?? 0) + 24
+        editor.move(maxX + 18, fuseY)
+        editor.keys(["5"])
+        editor.click(maxX + 18, fuseY)
+        s = editor.snapshot
+        report.verify(
+            "5 then click fuses a five-ring",
+            s.atoms.count == 9 && s.ringSizes == [5, 6],
+            "\(s.atoms.count) atoms rings \(s.ringSizes)"
+        )
+
+        let five = s.atoms.suffix(3)
+        let low = five.max { $0.point.y < $1.point.y } ?? five.first!
+        editor.move(low.point.x, low.point.y)
+        editor.keys(["n", "Enter"])
+        s = editor.snapshot
+        report.verify(
+            "n replaces the atom",
+            s.labels == "N:2" && s.atoms.count == 9,
+            s.labels
+        )
+
+        let top6 = s.atoms.prefix(6).min { $0.point.y < $1.point.y }!
+        editor.move(top6.point.x, top6.point.y)
+        editor.down(top6.point.x, top6.point.y)
+        editor.move(top6.point.x, top6.point.y - 26)
+        editor.up(top6.point.x, top6.point.y - 26)
+        editor.keys(["o", "m", "e", "Enter"])
+        s = editor.snapshot
+        report.verify(
+            "pull then type replaces the tip",
+            s.labels == "N:2 OMe:1" && s.atoms.count == 10,
+            s.labels
+        )
+
+        editor.move(330, 330)
+        editor.down(330, 330)
+        editor.move(330 + 36 * 4.4, 332)
+        editor.up(330 + 36 * 4.4, 332)
+        s = editor.snapshot
+        let lengths = Set(s.bonds.map { Int($0.length.rounded()) })
+        report.verify(
+            "drag lays a zigzag chain",
+            s.atoms.count == 16 && lengths == [36],
+            "\(s.atoms.count) atoms lengths \(lengths)"
+        )
+
+        let chain = Array(s.atoms.suffix(6)).sorted { $0.point.x < $1.point.x }
+        editor.click(chain[0].point.x, chain[0].point.y)
+        report.verify(
+            "click on atom arms the pen",
+            editor.isPenLatched,
+            editor.modeName
+        )
+
+        editor.move(chain[0].point.x - 40, chain[0].point.y + 20)
+        editor.down(chain[0].point.x - 40, chain[0].point.y + 20)
+        editor.up(chain[0].point.x - 40, chain[0].point.y + 20)
+        s = editor.snapshot
+        report.verify(
+            "second click commits and stays armed",
+            s.atoms.count == 17 && editor.isPenLatched,
+            "\(s.atoms.count) \(editor.modeName)"
+        )
+
+        let tip = s.atoms.last!
+        editor.move(tip.point.x - 40, tip.point.y - 20)
+        editor.down(tip.point.x - 40, tip.point.y - 20)
+        editor.up(tip.point.x - 40, tip.point.y - 20)
+        s = editor.snapshot
+        report.verify(
+            "third click adds the next bond",
+            s.atoms.count == 18 && editor.isPenLatched,
+            "\(s.atoms.count) \(editor.modeName)"
+        )
+
+        editor.down(tip.point.x - 40, tip.point.y - 20)
+        editor.up(tip.point.x - 40, tip.point.y - 20)
+        s = editor.snapshot
+        report.verify(
+            "click without moving ends the pen",
+            s.atoms.count == 18 && !editor.isPenLatched,
+            "\(s.atoms.count) \(editor.modeName)"
+        )
+
+        editor.undo()
+        s = editor.snapshot
+        report.verify(
+            "each click is one undo step",
+            s.atoms.count == 17,
+            "\(s.atoms.count)"
+        )
+
+        // C typing grammar
+        let mid = chain[2]
+        editor.move(mid.point.x, mid.point.y)
+        editor.keys(["=", "o", "Enter"])
+        s = editor.snapshot
+        report.verify(
+            "=o adds a carbonyl",
+            s.labels.contains("O:1") && s.bonds.filter { $0.order == .double }.count == 4,
+            "\(s.labels) doubles \(s.bonds.filter { $0.order == .double }.count)"
+        )
+
+        let end = chain[chain.count - 1]
+        editor.move(end.point.x, end.point.y)
+        editor.keys([" ", "#", "n", "Enter"])
+        s = editor.snapshot
+        report.verify(
+            "space #n adds C then N triple",
+            s.atoms.count == 20 && s.bonds.contains { $0.order == .triple },
+            "\(s.atoms.count) atoms"
+        )
+
+        editor.move(chain[4].point.x, chain[4].point.y)
+        editor.keys(["-", "Escape"])
+        s = editor.snapshot
+        report.verify(
+            "- no longer starts a bond",
+            s.atoms.count == 20 && !editor.isTyping,
+            "\(s.atoms.count) \(editor.modeName)"
+        )
+
+        editor.move(chain[4].point.x, chain[4].point.y)
+        editor.keys([" ", " ", "o", "h", "Enter"])
+        s = editor.snapshot
+        let singleOxygens = s.labels.split(separator: " ").filter { $0 == "O:1" }.count
+        report.verify(
+            "two spaces then oh",
+            s.atoms.count == 22 && singleOxygens == 2,
+            "\(s.atoms.count) atoms \(s.labels)"
+        )
+
+        editor.move(chain[3].point.x, chain[3].point.y)
+        editor.keys([" ", " ", "Backspace", "Enter"])
+        s = editor.snapshot
+        report.verify(
+            "backspace removes one bond",
+            s.atoms.count == 23,
+            "\(s.atoms.count)"
+        )
+
+        // D enter only
+        editor.move(chain[1].point.x, chain[1].point.y)
+        editor.keys([" "])
+        s = editor.snapshot
+        report.verify(
+            "waiting does not commit",
+            s.atoms.count == 23 && editor.isTyping,
+            "\(s.atoms.count) \(editor.modeName)"
+        )
+
+        editor.keys(["Enter"])
+        s = editor.snapshot
+        report.verify("Enter commits", s.atoms.count == 24, "\(s.atoms.count)")
+
+        editor.move(chain[1].point.x, chain[1].point.y)
+        editor.keys([" ", "o", "m", "e"])
+        editor.click(640, 80)
+        s = editor.snapshot
+        let omeCount = s.labels.split(separator: " ").filter { $0 == "OMe:1" }.count
+        report.verify(
+            "click elsewhere drops unconfirmed typing",
+            omeCount == 1 && !editor.isTyping,
+            "\(s.labels) \(editor.modeName)"
+        )
+
+        // E erase
+        editor.undo()
+        let before = editor.snapshot.atoms.count
+        editor.move(mid.point.x, mid.point.y)
+        editor.rightClick(mid.point.x, mid.point.y)
+        report.verify(
+            "right-click does not erase",
+            editor.snapshot.atoms.count == before,
+            "\(editor.snapshot.atoms.count)"
+        )
+
+        editor.keys(["Delete"])
+        s = editor.snapshot
+        report.verify("Delete erases the hovered atom", s.atoms.count < before, "\(s.atoms.count)")
+        editor.undo()
+
+        // F mirrored second substituent + arrows
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["6"])
+        editor.click(200, 200)
+        s = editor.snapshot
+        let top = s.atoms.min { $0.point.y < $1.point.y }!
+        editor.move(top.point.x, top.point.y)
+        editor.keys([" ", "ArrowLeft", "Enter"])
+        s = editor.snapshot
+        let firstSubstituent = s.atoms[6]
+        let a1 = angle(top.point, firstSubstituent.point)
+
+        editor.move(top.point.x, top.point.y)
+        editor.keys([" ", "Enter"])
+        s = editor.snapshot
+        let secondSubstituent = s.atoms[7]
+        let a2 = angle(top.point, secondSubstituent.point)
+        report.verify(
+            "second substituent mirrors the first",
+            a1 == -120 && a2 == -60,
+            "[\(a1), \(a2)]"
+        )
+
+        // G duplicate and move
+        let n0 = s.atoms.count
+        let c0 = s.atoms[2]
+        editor.move(c0.point.x, c0.point.y)
+        editor.down(c0.point.x, c0.point.y, modifiers: [.option])
+        editor.move(c0.point.x + 200, c0.point.y + 60, modifiers: [.option])
+        editor.up(c0.point.x + 200, c0.point.y + 60, modifiers: [.option])
+        s = editor.snapshot
+        report.verify(
+            "alt-drag duplicates the molecule",
+            s.atoms.count == 2 * n0 && s.bonds.count == 16 && s.ringSizes == [6, 6],
+            "\(s.atoms.count) atoms \(s.bonds.count) bonds rings \(s.ringSizes)"
+        )
+
+        let moved0 = s.atoms[n0]
+        editor.move(moved0.point.x, moved0.point.y)
+        editor.down(moved0.point.x, moved0.point.y, modifiers: [.command])
+        editor.move(moved0.point.x + 50, moved0.point.y + 100, modifiers: [.command])
+        editor.up(moved0.point.x + 50, moved0.point.y + 100, modifiers: [.command])
+        s = editor.snapshot
+        let dx = s.atoms[n0].point.x - moved0.point.x
+        let dy = s.atoms[n0].point.y - moved0.point.y
+        report.verify(
+            "cmd-drag moves the molecule",
+            s.atoms.count == 2 * n0
+                && abs(dx - 50) <= 1
+                && abs(dy - 100) <= 1
+                && abs(s.atoms[0].point.x - top.point.x) < 0.001,
+            "[\(dx), \(dy)] original \(s.atoms[0].point.x)"
+        )
+
+        editor.undo()
+        editor.undo()
+        s = editor.snapshot
+        report.verify("undo restores before duplicate", s.atoms.count == n0, "\(s.atoms.count)")
+
+        // H skeleton by name
+        editor.move(560, 400)
+        editor.keys(["i", "n", "d", "o", "l", "e"])
+        editor.click(560, 400)
+        s = editor.snapshot
+        report.verify(
+            "typed indole places the skeleton",
+            s.atoms.count == n0 + 9 && s.labels == "N:2",
+            "\(s.atoms.count) atoms \(s.labels)"
+        )
+
+        // I stereo
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["6"])
+        editor.click(200, 200)
+        s = editor.snapshot
+        let tp = s.atoms.min { $0.point.y < $1.point.y }!
+        editor.move(tp.point.x, tp.point.y)
+        editor.keys([" ", "ArrowUp", "o", "h", "Enter"])
+        s = editor.snapshot
+        var bond = s.bonds.last!
+        report.verify(
+            "up arrow while growing makes a wedge from the origin",
+            bond.stereo == .wedge && bond.a == tp.id && s.labels == "O:1",
+            "\(bond.stereo) a=\(bond.a) labels=\(s.labels)"
+        )
+
+        let oxygen = s.atoms.last!
+        editor.move(
+            tp.point.x + (oxygen.point.x - tp.point.x) * 0.4,
+            tp.point.y + (oxygen.point.y - tp.point.y) * 0.4
+        )
+        editor.keys(["ArrowDown"])
+        s = editor.snapshot
+        bond = s.bonds.last!
+        report.verify(
+            "down arrow on a bond makes a hash",
+            bond.stereo == .dash && bond.a == tp.id,
+            "\(bond.stereo) a=\(bond.a)"
+        )
+
+        editor.keys(["ArrowUp"])
+        s = editor.snapshot
+        bond = s.bonds.last!
+        report.verify("up arrow on a bond makes a wedge", bond.stereo == .wedge, "\(bond.stereo)")
+
+        editor.keys(["ArrowUp"])
+        s = editor.snapshot
+        bond = s.bonds.last!
+        report.verify("up arrow again clears it", bond.stereo == .none, "\(bond.stereo)")
+
+        editor.move(
+            tp.point.x + (oxygen.point.x - tp.point.x) * 0.6,
+            tp.point.y + (oxygen.point.y - tp.point.y) * 0.6
+        )
+        editor.keys(["ArrowDown"])
+        s = editor.snapshot
+        bond = s.bonds.last!
+        report.verify(
+            "narrow end follows the pointer",
+            bond.stereo == .dash && bond.a == oxygen.id,
+            "\(bond.stereo) a=\(bond.a) expected \(oxygen.id)"
+        )
+
+        // J skeleton on an atom
+        let bottom = s.atoms.prefix(6).max { $0.point.y < $1.point.y }!
+        let n1 = s.atoms.count
+        editor.move(bottom.point.x, bottom.point.y)
+        editor.keys([" ", "p", "y", "Enter"])
+        s = editor.snapshot
+        let lengthsAfterPyridine = Set(s.bonds.map { Int($0.length.rounded()) })
+        report.verify(
+            "space py attaches pyridine by one bond",
+            s.atoms.count == n1 + 6
+                && s.ringSizes == [6, 6]
+                && s.labels.contains("N:2")
+                && lengthsAfterPyridine == [36],
+            "\(s.atoms.count) atoms rings \(s.ringSizes) \(s.labels) lengths \(lengthsAfterPyridine)"
+        )
+
+        let nitrogenA = s.atoms.first { $0.label == "N" }!
+        editor.undo()
+        editor.move(bottom.point.x, bottom.point.y)
+        editor.keys([" ", "p", "y", "Tab", "Enter"])
+        s = editor.snapshot
+        let nitrogenB = s.atoms.first { $0.label == "N" }!
+        report.verify(
+            "Tab changes the attachment atom",
+            s.atoms.count == n1 + 6
+                && (abs(nitrogenA.point.x - nitrogenB.point.x) > 0.001
+                    || abs(nitrogenA.point.y - nitrogenB.point.y) > 0.001),
+            "\(nitrogenA.point) vs \(nitrogenB.point)"
+        )
+
+        editor.move(oxygen.point.x, oxygen.point.y)
+        editor.keys(["Delete"])
+        editor.move(tp.point.x, tp.point.y)
+        editor.keys([" ", "Enter"])
+        s = editor.snapshot
+        let methyl = s.atoms.last!
+        let n2 = s.atoms.count
+        editor.move(methyl.point.x, methyl.point.y)
+        editor.keys(["i", "n", "d", "o", "l", "e", "Enter"])
+        s = editor.snapshot
+        report.verify(
+            "a name alone turns the atom into a skeleton atom",
+            s.atoms.count == n2 + 8 && s.ringSizes == [5, 6, 6, 6],
+            "\(s.atoms.count) atoms rings \(s.ringSizes)"
+        )
+    }
+
+    private func angle(_ from: Point2D, _ to: Point2D) -> Int {
+        Int((atan2(to.y - from.y, to.x - from.x) * 180 / .pi).rounded())
+    }
+}
+
+// MARK: - Driver
+
+private struct AtomView {
+    var id: AtomID
+    var tokens: [String]?
+    var point: Point2D
+    var degree: Int
+
+    var label: String { tokens?.joined() ?? "C" }
+}
+
+private struct BondView {
+    var id: BondID
+    var a: AtomID
+    var b: AtomID
+    var order: BondOrder
+    var stereo: BondStereo
+    var length: Double
+}
+
+private struct Snapshot {
+    var atoms: [AtomView]
+    var bonds: [BondView]
+    var ringSizes: [Int]
+
+    var labels: String {
+        atoms
+            .filter { $0.label != "C" }
+            .map { "\($0.label):\($0.degree)" }
+            .sorted()
+            .joined(separator: " ")
+    }
+}
+
+private final class EditorDriver {
+    var state = EditorState()
+    var zoom = 1.0
+
+    var snapshot: Snapshot {
+        let atoms = state.document.molecules.flatMap { molecule in
+            molecule.atoms.map { atom in
+                AtomView(
+                    id: atom.id,
+                    tokens: atom.tokens,
+                    point: molecule.worldPosition(of: atom),
+                    degree: molecule.degree(of: atom.id)
+                )
+            }
+        }
+        let bonds = state.document.molecules.flatMap { molecule in
+            molecule.bonds.compactMap { bond -> BondView? in
+                guard let a = molecule.worldPosition(of: bond.a),
+                      let b = molecule.worldPosition(of: bond.b) else { return nil }
+                return BondView(
+                    id: bond.id,
+                    a: bond.a,
+                    b: bond.b,
+                    order: bond.order,
+                    stereo: bond.stereo,
+                    length: a.distance(to: b)
+                )
+            }
+        }
+        let rings = state.document.molecules.flatMap { molecule in
+            molecule.rings(maxLength: 8).map(\.count)
+        }.sorted()
+        return Snapshot(atoms: atoms, bonds: bonds, ringSizes: rings)
+    }
+
+    var isPenLatched: Bool {
+        if case .pen(let pen) = state.mode { return pen.phase == .latch }
+        return false
+    }
+
+    var isTyping: Bool {
+        if case .typing = state.mode { return true }
+        return false
+    }
+
+    var modeName: String {
+        switch state.mode {
+        case .idle: return "idle"
+        case .pressing: return "pressing"
+        case .pen(let pen): return "pen:\(pen.phase)"
+        case .typing: return "typing"
+        case .naming: return "naming"
+        case .grabbing: return "grabbing"
+        }
+    }
+
+    func send(_ event: EditorEvent) {
+        Editor.handle(event, state: &state, zoom: zoom)
+    }
+
+    func move(_ x: Double, _ y: Double, modifiers: EditorModifiers = []) {
+        send(.pointerMove(point: Point2D(x: x, y: y), modifiers: modifiers))
+    }
+
+    func down(_ x: Double, _ y: Double, button: EditorButton = .left, modifiers: EditorModifiers = []) {
+        send(.pointerDown(point: Point2D(x: x, y: y), button: button, modifiers: modifiers))
+    }
+
+    func up(_ x: Double, _ y: Double, button: EditorButton = .left, modifiers: EditorModifiers = []) {
+        send(.pointerUp(point: Point2D(x: x, y: y), button: button, modifiers: modifiers))
+    }
+
+    func click(_ x: Double, _ y: Double, button: EditorButton = .left) {
+        move(x, y)
+        down(x, y, button: button)
+        up(x, y, button: button)
+    }
+
+    func rightClick(_ x: Double, _ y: Double) {
+        move(x, y)
+        down(x, y, button: .right)
+        up(x, y, button: .right)
+    }
+
+    func keys(_ list: [String]) {
+        for key in list {
+            if let event = keyEvent(key) { send(.key(event, modifiers: [])) }
+        }
+    }
+
+    func undo() {
+        send(.undo)
+    }
+
+    func clear() {
+        send(.clear)
+    }
+
+    private func keyEvent(_ key: String) -> EditorKey? {
+        switch key {
+        case " ": return .space
+        case "=": return .equals
+        case "#": return .hash
+        case "Enter": return .returnKey
+        case "Escape": return .escape
+        case "Backspace": return .backspace
+        case "Delete": return .forwardDelete
+        case "ArrowLeft": return .arrowLeft
+        case "ArrowRight": return .arrowRight
+        case "ArrowUp": return .arrowUp
+        case "ArrowDown": return .arrowDown
+        case "Tab": return .tab(shift: false)
+        case "-": return nil
+        default:
+            guard key.count == 1, let character = key.first else { return nil }
+            if let digit = character.wholeNumberValue, character.isNumber {
+                return .digit(digit)
+            }
+            return .letter(character)
+        }
+    }
+}

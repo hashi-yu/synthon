@@ -3,24 +3,23 @@ import Foundation
 public struct Atom: Identifiable, Codable, Hashable, Sendable {
     public var id: AtomID
     public var lineage: LineageID
-    public var kind: AtomKind
+    /// A free token label such as `["O", "Me"]`, or `nil` for carbon with no
+    /// printed label.
+    public var tokens: [String]?
     public var localPosition: Point2D
     public var charge: Int
-    public var isExplicitLabel: Bool
 
     public init(
         id: AtomID = AtomID(),
         lineage: LineageID = LineageID(),
-        kind: AtomKind = .element(.C),
+        tokens: [String]? = nil,
         localPosition: Point2D,
-        charge: Int = 0,
-        isExplicitLabel: Bool = false
+        charge: Int = 0
     ) {
         self.id = id
         self.lineage = lineage
-        self.kind = kind
+        self.tokens = tokens
         self.localPosition = localPosition
         self.charge = charge
-        self.isExplicitLabel = isExplicitLabel
     }
 }

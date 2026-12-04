@@ -46,7 +46,7 @@ public struct ReactionDiff: Hashable, Sendable {
         var changed = Set<LineageID>()
         for lineage in common {
             guard let before = sourceAtoms[lineage], let after = productAtoms[lineage] else { continue }
-            if before.kind != after.kind
+            if before.tokens != after.tokens
                 || before.charge != after.charge
                 || sourceEdges[lineage] != productEdges[lineage] {
                 changed.insert(lineage)

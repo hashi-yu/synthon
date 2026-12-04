@@ -5,6 +5,7 @@ public struct SVGExporter {
     public static let labelFontSize: Double = 13
     public static let labelFontFamily = "Helvetica Neue"
     public static let ink = "#0F172A"
+    public static let invalid = "#DC2626"
 
     public static func svg(
         for document: Document,
@@ -85,21 +86,43 @@ public struct SVGExporter {
     private static func labelElements(for molecule: Molecule, offset: Point2D) -> [String] {
         var elements: [String] = []
         for atom in molecule.atoms {
-            var label = molecule.displayLabel(for: atom.id)
-            if label.isEmpty { continue }
+            guard var layout = molecule.labelLayout(for: atom.id) else { continue }
             let charge = molecule.chargeLabel(for: atom.id)
-            if !charge.isEmpty { label += charge }
+            if !charge.isEmpty { layout.groups.append(LabelGroup(text: charge)) }
+            guard !layout.groups.isEmpty else { continue }
             let point = molecule.worldPosition(of: atom) + offset
-            let axisOffset = molecule.labelAxisOffset(for: atom.id) { Double($0.count) * 7.4 }
-            let labelX = point.x + axisOffset
-            let width = max(10, Double(label.count) * 7.4)
-            elements.append("<rect x=\"\(format(labelX - width / 2))\" y=\"\(format(point.y - 8))\" width=\"\(format(width))\" height=\"16\" fill=\"#FFFFFF\"/>")
-            elements.append(textElement(
-                label,
-                at: Point2D(x: labelX, y: point.y + 4.5),
-                size: labelFontSize,
-                anchor: "middle"
-            ))
+            let mainWidths = layout.groups.map { max(7.4, Double($0.text.count) * 7.4) }
+            let subWidths = layout.groups.map { Double($0.sub.count) * 5.3 }
+            let anchor = min(max(layout.anchor, 0), layout.groups.count - 1)
+            var x = point.x - mainWidths[anchor] / 2
+            for index in 0..<anchor {
+                x -= mainWidths[index] + subWidths[index]
+            }
+            let startX = x
+            let total = zip(mainWidths, subWidths).reduce(0.0) { $0 + $1.0 + $1.1 }
+            elements.append("<rect x=\"\(format(startX - 2))\" y=\"\(format(point.y - 8))\" width=\"\(format(total + 4))\" height=\"16\" fill=\"#FFFFFF\"/>")
+
+            let color = layout.isOverValent ? invalid : ink
+            for (index, group) in layout.groups.enumerated() {
+                elements.append(textElement(
+                    group.text,
+                    at: Point2D(x: x, y: point.y + 4.5),
+                    size: labelFontSize,
+                    anchor: "start",
+                    fill: color
+                ))
+                x += mainWidths[index]
+                if !group.sub.isEmpty {
+                    elements.append(textElement(
+                        group.sub,
+                        at: Point2D(x: x, y: point.y + 8.5),
+                        size: labelFontSize * 0.72,
+                        anchor: "start",
+                        fill: color
+                    ))
+                    x += subWidths[index]
+                }
+            }
         }
         return elements
     }
@@ -178,9 +201,10 @@ public struct SVGExporter {
         at point: Point2D,
         size: Double,
         anchor: String,
-        weight: String = "400"
+        weight: String = "400",
+        fill: String = ink
     ) -> String {
-        "<text x=\"\(format(point.x))\" y=\"\(format(point.y))\" font-family=\"\(labelFontFamily)\" font-size=\"\(format(size))\" font-weight=\"\(weight)\" text-anchor=\"\(anchor)\" dominant-baseline=\"middle\" fill=\"\(ink)\">\(escape(text))</text>"
+        "<text x=\"\(format(point.x))\" y=\"\(format(point.y))\" font-family=\"\(labelFontFamily)\" font-size=\"\(format(size))\" font-weight=\"\(weight)\" text-anchor=\"\(anchor)\" dominant-baseline=\"middle\" fill=\"\(fill)\">\(escape(text))</text>"
     }
 
     private static func escape(_ text: String) -> String {
