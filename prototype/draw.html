@@ -554,7 +554,13 @@
       const h = hit(p), seed = h.kind === 'atom' ? h.atom.id : h.kind === 'bond' ? h.bond.a : h.kind === 'ring' ? h.ring[0] : null;
       if (seed != null) { grab = { ids: component(seed), copy: e.altKey, start: p, last: p, snap: snapshot(), moved: false }; hot = null; draw(); return; }
     }
-    if (pen && pen.mode === 'latch') { penUpdate(p); penCommit(); press = null; hover = hit(p); draw(); return; }
+    if (pen && pen.mode === 'latch') {
+      penUpdate(p);
+      const tip = last(pen.nodes), made = penNewBonds() > 0;
+      penCommit();
+      if (made) { penStart(tip, null, p); pen.mode = 'latch'; }
+      press = null; hover = pen ? { kind: 'none' } : hit(p); draw(); return;
+    }
     hot = null;
     const h = hit(p);
     press = { p, h, moved: false };
@@ -822,7 +828,7 @@
     if (grab) t = grab.copy ? '離すと複製を置く。Esc でやめる' : '離すと移動を確定。Esc でやめる';
     else if (word) t = coreFor(word.text) ? 'クリックまたは Enter で置く' : '骨格名を入力中（indole, py, naph, quinoline, furan …）';
     else if (typing) t = preview && preview.mode === 'sprout' ? 'スペースでさらに伸びる。← → で向きが変わる。Enter で確定、Esc でやめる' : '原子を置き換える。Enter で確定、Esc でやめる';
-    else if (pen) t = pen.mode === 'latch' ? '動かすと結合が伸びる。クリックで確定、Esc でやめる' : '離すと確定。戻ると取り消し';
+    else if (pen) t = pen.mode === 'latch' ? '動かしてクリックで結合を確定、そのまま次へ。同じ場所をもう一度クリックか Esc で終わる' : '離すと確定。戻ると取り消し';
     else if (hover.kind === 'atom') t = '打つと置き換わる。スペースで結合が生える（n, ␣ome, ␣␣oh, =o, ␣#n）。Delete で消す';
     else if (hover.kind === 'bond') t = 'クリックで 単 → 二重 → 三重';
     else if (hover.kind === 'ring') t = 'クリックで二重結合を入れる / 外す';

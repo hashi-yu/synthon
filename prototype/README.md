@@ -16,9 +16,9 @@ The Phase 0 app guessed intent from freehand mouse strokes. Two rewrites of the 
 | Empty canvas | Type a skeleton name, then click or press `Enter` | Place `benzene`, `py`, `pyrrole`, `furan`, `thiophene`, `imidazole`, `naph`, `indole`, or `quinoline`. |
 | Empty canvas | Drag | Lay a zigzag chain. |
 | Beside a bond | Click | Fuse the previewed ring onto that bond. |
-| Anywhere | `3` to `8` | Set the ring size. Press `6` again to switch between benzene and cyclohexane. |
+| Anywhere | `3` to `8` | Set the ring size. The size stays until you change it. Press `6` again to switch between benzene and cyclohexane. |
 | Atom | Drag | Pull bonds along fixed 120° directions. Move back to remove them. |
-| Atom | Click, move, click | The same as a drag, without holding the button. |
+| Atom | Click, move, click | The same as a drag, without holding the button. Each click commits and continues from the new end. Click again without moving, or press `Esc`, to stop. |
 | Atom | Type letters, `Enter` | Replace the atom: `n`, `o`, `ome`, `cooh`. |
 | Atom | `Space`, optional letters, `Enter` | Grow one single bond per `Space`. The letters label the last atom: `␣ome`, `␣␣oh`. |
 | Atom | `=` or `#` in place of `Space` | Grow a double or triple bond: `=o`, `␣#n`. |
@@ -35,8 +35,6 @@ Only `Enter` commits typed input. A replacement that the valence cannot carry is
 
 ## Not decided yet
 
-- Whether to keep both ways to pull a bond (drag, and click-move-click).
-- Whether the ring size set by a digit should persist.
 - How to attach a named skeleton to an existing atom.
 - How to enter wedge and hash bonds.
 - Selection and alignment.
