@@ -175,7 +175,7 @@ enum EditorDocument {
 enum EditorGeometry {
     static let twoPi = Double.pi * 2
     /// The prototype's 34-unit geometry rebased to the 36-point bond length.
-    static let structuralScale = DocumentEngine.bondLength / 34.0
+    static let structuralScale = DocumentEngine.structuralScale
 
     static func radians(_ degrees: Double) -> Double { degrees * .pi / 180 }
 

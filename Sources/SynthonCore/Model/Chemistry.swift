@@ -103,7 +103,7 @@ public enum Chemistry {
         } else if rest.count == 1 {
             hydrogens = 1
         } else {
-            hydrogens = Int(rest.dropFirst().joined()) ?? 0
+            hydrogens = Int(rest.dropFirst().joined()) ?? Int.max
         }
         let label: [String]?
         if head == "C" {
@@ -151,7 +151,7 @@ public enum Chemistry {
             }
         }
 
-        let reversed = groups.count > 1 && hasNeighbor && neighborDX > 3
+        let reversed = groups.count > 1 && hasNeighbor && neighborDX > 3 * DocumentEngine.structuralScale
         if reversed { groups.reverse() }
         let parsedFree = parseTyped(shown.joined())?.freeValence ?? freeValence(of: tokens)
         return LabelLayout(

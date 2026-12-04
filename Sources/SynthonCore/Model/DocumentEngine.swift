@@ -8,6 +8,9 @@ public enum RingAttachment: Hashable, Sendable {
 
 public enum DocumentEngine {
     public static let bondLength: Double = 36
+    public static let prototypeBondLength: Double = 34
+    /// Scale the prototype's structural distances to the 36-point bond length.
+    public static var structuralScale: Double { bondLength / prototypeBondLength }
     public static let atomHitRadius: Double = 12
     public static let bondHitRadius: Double = 6
     public static let defaultSnap: Double = 14

@@ -1104,6 +1104,63 @@ private final class Sequence {
             editor.snapshot.bonds.first { $0.id == modBond.id }?.stereo == BondStereo.none,
             String(describing: editor.snapshot.bonds.first { $0.id == modBond.id }?.stereo)
         )
+
+        // T the label reversal threshold scales with the bond length.
+        editor.clear()
+        editor.zoom = 1
+        editor.move(250, 240)
+        editor.keys(["1"])
+        editor.click(250, 240)
+        s = editor.snapshot
+        let labelA = s.atoms[0].point
+        let labelB = s.atoms[1].point
+        let labelStart = Point2D(
+            x: labelA.x + (labelB.x - labelA.x) * 0.6,
+            y: labelA.y + (labelB.y - labelA.y) * 0.6
+        )
+        let desired = Point2D(
+            x: 2.95 * DocumentEngine.structuralScale,
+            y: -33.87 * DocumentEngine.structuralScale
+        )
+        let labelTarget = Point2D(
+            x: labelStart.x + desired.x - (labelB.x - labelA.x),
+            y: labelStart.y + desired.y - (labelB.y - labelA.y)
+        )
+        editor.move(labelStart.x, labelStart.y)
+        editor.down(labelStart.x, labelStart.y)
+        editor.move(labelTarget.x, labelTarget.y)
+        editor.up(labelTarget.x, labelTarget.y)
+        editor.move(labelA.x, labelA.y)
+        editor.keys(["c", "o", "2", "e", "t", "Enter"])
+        s = editor.snapshot
+        let labelAtom = s.atoms.min { $0.point.distance(to: labelA) < $1.point.distance(to: labelA) }!
+        let layout = editor.state.document.molecules[0].labelLayout(for: labelAtom.id)
+        report.verify(
+            "a 2.95-unit label offset is forward at the scaled threshold",
+            layout?.groups.map { $0.text + $0.sub } == ["C", "O2", "Et"] && layout?.anchor == 0,
+            String(describing: layout?.groups.map { $0.text + $0.sub }) + " anchor \(String(describing: layout?.anchor))"
+        )
+
+        // U an absurd hydrogen count is invalid, not zero hydrogens.
+        editor.clear()
+        editor.move(250, 240)
+        editor.keys(["1"])
+        editor.click(250, 240)
+        s = editor.snapshot
+        editor.move(s.atoms[0].point.x, s.atoms[0].point.y)
+        editor.keys(["n", "h", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9"])
+        let overPreview = Editor.preview(editor.state, zoom: editor.zoom).typed
+        let overBad: Bool
+        if case .replace(_, _, _, let bad) = overPreview {
+            overBad = bad
+        } else {
+            overBad = false
+        }
+        report.verify(
+            "a hydrogen count above Int.max is drawn invalid",
+            overBad,
+            String(describing: overPreview)
+        )
     }
 
     private func edgePoint(_ a: AtomView, _ b: AtomView, _ offset: Double) -> Point2D {
