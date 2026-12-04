@@ -11,8 +11,6 @@ public enum DocumentEngine {
     public static let prototypeBondLength: Double = 34
     /// Scale the prototype's structural distances to the 36-point bond length.
     public static var structuralScale: Double { bondLength / prototypeBondLength }
-    public static let atomHitRadius: Double = 12
-    public static let bondHitRadius: Double = 6
     public static let defaultSnap: Double = 14
     public static let chainSnap: Double = 18
 
