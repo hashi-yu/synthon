@@ -12,11 +12,14 @@ The Phase 0 app guessed intent from freehand mouse strokes. Two rewrites of the 
 
 | Where | Action | Result |
 | --- | --- | --- |
-| Empty canvas | Click | Place the previewed ring. The default is benzene. |
+| Empty canvas | Click | Place the setting: one bond, or the previewed ring. The default is one single bond. |
 | Empty canvas | Type a skeleton name, then click or press `Enter` | Place `benzene`, `py`, `pyrrole`, `furan`, `thiophene`, `imidazole`, `naph`, `indole`, or `quinoline`. |
 | Empty canvas | Drag | Lay a zigzag chain. |
-| Beside a bond | Click | Fuse the previewed ring onto that bond. |
-| Anywhere | `3` to `8` | Set the ring size. The size stays until you change it. Press `6` again to switch between benzene and cyclohexane. |
+| Beside a bond | Click | When a ring is set, fuse it onto that bond. With a bond set there is no preview and the click does nothing. |
+| Beyond a chain end | Click | When a ring is set, place it with the end atom as one corner. With a bond set there is no preview and the click does nothing. |
+| Anywhere | `1`, `2` | Set a single or double bond. The setting stays until you change it. |
+| Anywhere | `3` `4` `5` `7` `8` | Set a saturated ring of that size. |
+| Anywhere | `6` | Set cyclohexane. Press `6` again to switch between cyclohexane and benzene. |
 | Atom | Drag | Pull bonds along fixed 120° directions. Move back to remove them. |
 | Atom | Click, move, click | The same as a drag, without holding the button. Each click commits and continues from the new end. Click again without moving, or press `Esc`, to stop. |
 | Atom | Type letters, `Enter` | Replace the atom: `n`, `o`, `ome`, `cooh`. |
@@ -39,7 +42,9 @@ The Phase 0 app guessed intent from freehand mouse strokes. Two rewrites of the 
 | Molecule | `Command`-drag | Move it. |
 | Anywhere | `Command`+`Z`, `Esc` | Undo. Cancel the current input. |
 
-Only `Enter` commits typed input. A replacement that the valence cannot carry is applied and drawn in red.
+Only `Enter` commits typed input. A replacement that the valence cannot carry is applied and drawn in red. With a bond set, an empty-canvas click places one standard bond from the pointer at screen angle -30°.
+
+When an atom already holds two skeleton bonds and one substituent on the outward axis, growing another bond turns the substituent to one side and puts the new bond on the other. Everything beyond the substituent turns with it.
 
 ## Not decided yet
 

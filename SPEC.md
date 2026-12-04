@@ -9,19 +9,21 @@ Synthon is a macOS-only native chemical structure editor: Swift 5.10, AppKit, Co
 - **No guessing.** The pointer position and the key pressed decide the result. No stroke is classified.
 - **Preview before commit.** Every action shows its result in the accent color before it changes the document.
 - **No lists.** There is no tool palette, template list, or menu of choices. The keyboard writes what a chemist would write.
-- **Fixed geometry.** New atoms land only on ideal positions. Existing atoms move only when the user moves them, and an adjustment keeps every bond beyond it intact.
+- **Fixed geometry.** New atoms land only on ideal positions. Existing atoms move only when the user moves them or makes room for a new bond at the same atom, and an adjustment keeps every bond beyond it intact.
 - **One meaning per input.** A key or gesture does the same thing every time in the same place.
 
 ## Drawing grammar
 
 | Where | Input | Result |
 | --- | --- | --- |
-| Empty canvas | Click | Place the previewed ring. The default is benzene. |
+| Empty canvas | Click | Place the setting: one bond, or the previewed ring. The default is one single bond. |
 | Empty canvas | Type a skeleton name, then click or press `Return` | Place the skeleton at the pointer. |
 | Empty canvas | Drag | Lay a zigzag chain. |
-| Beside a bond | Click | Fuse the previewed ring onto that bond. |
-| Beyond a chain end | Click | Place the previewed ring with the end atom as one corner. |
-| Anywhere | `3` to `8` | Set the ring size. The size stays until changed. `6` pressed again switches benzene and cyclohexane. |
+| Beside a bond | Click | When a ring is set, fuse it onto that bond. With a bond set there is no preview and the click does nothing. |
+| Beyond a chain end | Click | When a ring is set, place it with the end atom as one corner. With a bond set there is no preview and the click does nothing. |
+| Anywhere | `1`, `2` | Set the placement to a single or double bond. The setting stays until changed. |
+| Anywhere | `3` `4` `5` `7` `8` | Set a saturated ring of that size. The setting stays until changed. |
+| Anywhere | `6` | Set cyclohexane. Pressing `6` again switches between cyclohexane and benzene. |
 | Atom | Drag | Pull bonds along the rail directions. Moving back removes them. Reaching another atom bonds to it. |
 | Atom | Click, move, click | The same as a drag without holding the button. Each click commits and continues from the new end. A click without movement, or `Esc`, stops. |
 | Atom | Letters, `Return` | Replace the atom: `n`, `o`, `ome`, `cooh`. |
@@ -47,6 +49,7 @@ Synthon is a macOS-only native chemical structure editor: Swift 5.10, AppKit, Co
 
 Rules that apply across the table:
 
+- With a bond set, empty canvas shows one bond of standard length from the pointer at screen angle -30° and a click places it as a new two-carbon molecule. Beside a bond or beyond a chain end there is no preview and the click does nothing.
 - Only `Return` commits typed input. A click elsewhere discards it.
 - Letters alone replace. A bond symbol before the letters grows. Case does not matter.
 - A replacement that the valence cannot carry is applied and drawn in red.
@@ -59,6 +62,7 @@ Rules that apply across the table:
 - Express hit tolerances in screen points and divide them by the zoom factor.
 - Rail directions from a new chain atom turn 60° left or right from the previous bond. A chain started on empty canvas uses 30°, 90°, 150°, 210°, 270°, and 330°.
 - From an existing atom, the ideal direction comes first: 120° from a single neighbor, the bisector of the largest gap otherwise. With three bonds, the ideal direction mirrors the existing substituent across the outward axis of the other two.
+- When the substituent among three bonds sits on that outward axis within 1°, a new single bond makes room: the substituent turns to the outward axis minus 30° and the new bond takes the plus 30° slot, or the assignment that turns the substituent by the smaller amount. On a tie the substituent turns counterclockwise. Everything beyond the substituent turns rigidly and no bond length changes. If the substituent is off the axis or its bond is in a ring, the mirror rule applies and nothing moves.
 - The pen advances when the pointer is nearer to a candidate than to the tip, and steps back when the pointer is nearer to the previous atom. The prototype's hysteresis values apply.
 - A triple bond, and the bond after it, continue straight.
 - An adjusted bond locks to a standard value when it comes near: an angle within 4° of a multiple of 15°, or of 120° or 180° from another bond at the pivot, and a length within 4.5 pt of `L`. The bond turns the accent color when the angle is standard, and its moved end shows a dot when the length is. A readout shows the bond angle and the length as a percentage of `L`.
@@ -76,7 +80,7 @@ A label is a list of tokens, such as `O` `Me`, or `C` `O` `2` `Et`. The tokenize
 ## Architecture
 
 - `SynthonCore` holds all drawing logic as one pure state machine. It takes pointer and key events and the zoom factor, and returns the new state. It has no AppKit dependency.
-- The state holds the document, the undo history, the ring setting, the hover target, and one mode: idle, pressing, pen, typing on an atom, naming a skeleton, or grabbing a molecule.
+- The state holds the document, the undo history, the placement setting, the hover target, and one mode: idle, pressing, pen, typing on an atom, naming a skeleton, or grabbing a molecule.
 - A preview value derived from the state describes everything drawn in the accent color.
 - `SynthonApp` translates `NSEvent` into those events and draws the state and the preview. Letters map by key code, so that a Japanese input source does not change them.
 - A bond between two molecules merges them. Erasing splits a molecule that falls apart.
@@ -105,7 +109,7 @@ These three must be drawable by hand without a wrong result.
 
 1. N-Boc-4-methoxyindole: type `indole`, click; on C4 type `␣ome`; on N type `␣boc`.
 2. Heptan-3-one: drag a seven-carbon chain; on C3 type `=o`.
-3. trans-4-Aminocyclohexanol with stereo bonds: press `6` until cyclohexane, click; on C1 type `␣` `↑` `oh`; on C4 type `␣` `↓` `nh2`.
+3. trans-4-Aminocyclohexanol with stereo bonds: press `6`, click; on C1 type `␣` `↑` `oh`; on C4 type `␣` `↓` `nh2`.
 
 ## Verification
 

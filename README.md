@@ -26,12 +26,13 @@ Command Line Tools on macOS do not ship XCTest, so the behavioral suite is an ex
 
 ## Interactions
 
-- Empty canvas, click: place the previewed ring. The default is benzene.
+- Empty canvas, click: place the setting, one bond or the previewed ring. The default is one single bond at screen angle -30°.
 - Empty canvas, type a skeleton name then click or `Return`: place the skeleton.
 - Empty canvas, drag: lay a zigzag chain.
-- Beside a bond, click: fuse the previewed ring onto that bond.
-- Beyond a chain end, click: place the previewed ring with the end atom as one corner.
-- `3` to `8`: set the ring size. `6` again switches benzene and cyclohexane.
+- Beside a bond, click: with a ring set, fuse it onto that bond. With a bond set there is no preview and the click does nothing.
+- Beyond a chain end, click: with a ring set, place it with the end atom as one corner. With a bond set there is no preview and the click does nothing.
+- `1`, `2`: set a single or double bond. `3` `4` `5` `7` `8`: set a saturated ring of that size. `6` sets cyclohexane, and `6` again switches between cyclohexane and benzene. The setting stays until changed.
+- Atom with two skeleton bonds and a substituent on the outward axis, then `Space`: the substituent turns 30° aside and the new bond takes the other 30° slot. Everything beyond the substituent turns with it, and one undo reverses both.
 - Atom, drag: pull bonds along the rail directions. Move back to remove them.
 - Atom, click then move then click: the same as a drag without holding the button. A click without movement, or `Esc`, stops.
 - Atom, letters then `Return`: replace the atom (`n`, `o`, `ome`, `cooh`).
