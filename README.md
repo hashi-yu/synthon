@@ -2,6 +2,10 @@
 
 A macOS-native chemical structure editor built with Swift, AppKit, and CoreGraphics. Phase 0 is a mouse-first drafting surface with no left toolbar: draw bonds and rings in one stroke, close a loop for the ring selector, right-drag for a radial menu, and export ACS Document 1996 SVG and PDF.
 
+## Status
+
+The drawing method is being redesigned. The stroke-recognition interactions described below are being replaced by a point-and-type method. Try the current direction in [`prototype/draw.html`](prototype/draw.html) and read its grammar in [`prototype/README.md`](prototype/README.md). `SPEC.md` and the Swift sources still describe the previous method.
+
 ## Requirements
 
 - macOS 13 or later
