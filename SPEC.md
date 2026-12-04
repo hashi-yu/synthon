@@ -9,7 +9,7 @@ Synthon is a macOS-only native chemical structure editor: Swift 5.10, AppKit, Co
 - **No guessing.** The pointer position and the key pressed decide the result. No stroke is classified.
 - **Preview before commit.** Every action shows its result in the accent color before it changes the document.
 - **No lists.** There is no tool palette, template list, or menu of choices. The keyboard writes what a chemist would write.
-- **Fixed geometry.** New atoms land only on ideal positions. Existing atoms never move unless the user moves them.
+- **Fixed geometry.** New atoms land only on ideal positions. Existing atoms move only when the user moves them, and an adjustment keeps every bond beyond it intact.
 - **One meaning per input.** A key or gesture does the same thing every time in the same place.
 
 ## Drawing grammar
@@ -34,6 +34,10 @@ Synthon is a macOS-only native chemical structure editor: Swift 5.10, AppKit, Co
 | Atom | A skeleton name, `Return` | Make the atom one of the skeleton's atoms. `Tab` changes which one. |
 | Bond | Click | Cycle single, double, triple. |
 | Bond | `↑` `↓` | Make the bond a wedge or a hash. The narrow end is the end nearer the pointer. |
+| Bond | Drag | Adjust the bond. The end nearer the pointer follows it, so both the angle and the length change. Everything beyond that end turns with the bond. |
+| Bond | `Shift`-drag | The same, but everything beyond keeps its own direction and only shifts. |
+| Bond | `←` `→` | Turn the bond by 1°. With `Option`, keep the direction beyond. |
+| Bond | `Shift`+`←` `→` | Change the bond length by 1 pt. |
 | Inside a ring | Click | Add or remove the alternating double bonds. |
 | Atom or bond | `Delete` (Backspace or Forward Delete), with nothing typed | Erase it. |
 | Molecule | `Option`-drag | Duplicate it. |
@@ -57,6 +61,8 @@ Rules that apply across the table:
 - From an existing atom, the ideal direction comes first: 120° from a single neighbor, the bisector of the largest gap otherwise. With three bonds, the ideal direction mirrors the existing substituent across the outward axis of the other two.
 - The pen advances when the pointer is nearer to a candidate than to the tip, and steps back when the pointer is nearer to the previous atom. The prototype's hysteresis values apply.
 - A triple bond, and the bond after it, continue straight.
+- An adjusted bond locks to a standard value when it comes near: an angle within 4° of a multiple of 15°, or of 120° or 180° from another bond at the pivot, and a length within 4.5 pt of `L`. The bond turns the accent color when the angle is standard, and its moved end shows a dot when the length is. A readout shows the bond angle and the length as a percentage of `L`.
+- A ring bond cannot be adjusted, because removing it does not split the molecule. Adjusting the bond that joins a ring to the rest moves the whole ring.
 
 ## Labels
 

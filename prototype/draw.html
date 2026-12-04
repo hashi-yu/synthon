@@ -42,7 +42,7 @@
   let hover = { kind: 'none' };
   let pointer = { x: -999, y: -999 };
   let pen = null, press = null, typing = null, hot = null, word = null;
-  let grab = null;
+  let grab = null, tune = null, nudge = null, note = '';
 
   // ---------- model ----------
   const A = id => doc.atoms.find(a => a.id === id);
@@ -65,6 +65,7 @@
   const pushUndo = () => history.push(snapshot());
   const undo = () => {
     if (pen) { penCancel(); return; }
+    nudge = null;
     if (history.length) { restore(history.pop()); hot = null; typing = null; }
   };
 
@@ -436,6 +437,76 @@
     else { if (flip) [b.a, b.b] = [b.b, b.a]; b.order = 1; b.stereo = kind; }
     version++;
   }
+  // Adjust one drawn bond: the end nearer the pointer moves, the other end
+  // is the pivot. Everything beyond the moved end turns with the bond.
+  // With `keep`, it keeps its own direction and only shifts.
+  function tuneStart(bondId, p, grabbed) {
+    const b = doc.bonds.find(x => x.id === bondId);
+    if (!b) return null;
+    if (grabbed == null) grabbed = dist(p, A(b.b)) < dist(p, A(b.a)) ? b.b : b.a;
+    const pivot = grabbed === b.a ? b.b : b.a, ids = new Set([grabbed]), queue = [grabbed];
+    while (queue.length) {
+      const u = queue.pop();
+      for (const x of bondsOf(u)) {
+        if (x.id === b.id) continue;
+        const v = x.a === u ? x.b : x.a;
+        if (!ids.has(v)) { ids.add(v); queue.push(v); }
+      }
+    }
+    if (ids.has(pivot)) return null;
+    return { bond: b.id, pivot, grabbed, ids, snap: snapshot(), start: p, moved: false,
+      base: new Map([...ids].map(id => [id, { x: A(id).x, y: A(id).y }])) };
+  }
+  function tuneTo(t, ang, len, keep) {
+    const P = A(t.pivot), g0 = t.base.get(t.grabbed);
+    const a0 = Math.atan2(g0.y - P.y, g0.x - P.x), g = { x: P.x + len * Math.cos(ang), y: P.y + len * Math.sin(ang) };
+    const c = Math.cos(ang - a0), sn = Math.sin(ang - a0);
+    t.ids.forEach(id => {
+      const o = t.base.get(id), a = A(id), dx = o.x - g0.x, dy = o.y - g0.y;
+      if (keep) { a.x = g.x + dx; a.y = g.y + dy; }
+      else { a.x = g.x + dx * c - dy * sn; a.y = g.y + dx * sn + dy * c; }
+    });
+    t.moved = true; version++;
+  }
+  function tuneDrag(t, p, keep) {
+    const P = A(t.pivot), g0 = t.base.get(t.grabbed);
+    const g = { x: g0.x + p.x - t.start.x, y: g0.y + p.y - t.start.y };
+    let ang = Math.atan2(g.y - P.y, g.x - P.x), len = Math.max(8, dist(g, P));
+    const near = snapAngles(t.pivot, t.grabbed).reduce((best, a) => angDiff(a, ang) < angDiff(best, ang) ? a : best);
+    if (angDiff(near, ang) < rad(4)) ang = near;
+    if (Math.abs(len - L) < 4.5) len = L;
+    tuneTo(t, ang, len, keep);
+  }
+  // Angles a tuned bond locks to: every 15 degrees, plus 120 and 180
+  // degrees from each other bond at the pivot.
+  function snapAngles(pivot, grabbed) {
+    const out = Array.from({ length: 24 }, (_, k) => rad(15 * k)), P = A(pivot);
+    for (const n of neighbors(pivot)) {
+      if (n.id === grabbed) continue;
+      const a = Math.atan2(n.y - P.y, n.x - P.x);
+      out.push(a + rad(120), a - rad(120), a + Math.PI);
+    }
+    return out;
+  }
+  function tuneInfo() {
+    const t = tune || (nudge && dist(pointer, nudge.at) < 3 ? nudge : null);
+    if (!t || !A(t.pivot) || !A(t.grabbed)) return null;
+    const P = A(t.pivot), g = A(t.grabbed), ang = Math.atan2(g.y - P.y, g.x - P.x), len = dist(g, P);
+    const others = neighbors(t.pivot).filter(n => n.id !== t.grabbed).map(n => angDiff(Math.atan2(n.y - P.y, n.x - P.x), ang));
+    return { P, g, len, onAngle: snapAngles(t.pivot, t.grabbed).some(a => angDiff(a, ang) < 1e-6), onLen: Math.abs(len - L) < 1e-6,
+      bondAngle: others.length ? Math.min(...others) * 180 / Math.PI : null };
+  }
+  function tuneKey(dAng, dLen, keep) {
+    const live = nudge && dist(pointer, nudge.at) < 3 ? nudge : null;
+    const id = live ? live.bond : hover.kind === 'bond' ? hover.bond.id : null;
+    if (id == null) return false;
+    const t = tuneStart(id, pointer, live ? live.grabbed : null);
+    if (!t) { note = '環の結合は動かせない'; return true; }
+    if (!live) { pushUndo(); nudge = { bond: id, grabbed: t.grabbed, pivot: t.pivot, at: { x: pointer.x, y: pointer.y } }; }
+    const P = A(t.pivot), g = A(t.grabbed);
+    tuneTo(t, Math.atan2(g.y - P.y, g.x - P.x) + dAng, Math.max(8, dist(g, P) + dLen), keep);
+    return true;
+  }
   function component(seed) {
     const ids = new Set([seed]), queue = [seed];
     while (queue.length) for (const n of neighbors(queue.pop())) if (!ids.has(n.id)) { ids.add(n.id); queue.push(n.id); }
@@ -592,7 +663,7 @@
     cv.focus({ preventScroll: true });
     try { cv.setPointerCapture(e.pointerId); } catch (_) {}
     const p = pos(e); pointer = p;
-    typing = null;
+    typing = null; nudge = null; note = '';
     if (word) {
       const core = coreFor(word.text); word = null;
       if (core && e.button === 0) { placeCore(core, p); press = null; hover = hit(p); draw(); return; }
@@ -623,21 +694,24 @@
   cv.addEventListener('pointermove', e => {
     const p = pos(e); pointer = p;
     if (grab) grabMove(p);
+    else if (tune) tuneDrag(tune, p, e.shiftKey);
     else if (pen) { pen.moved = Math.max(pen.moved, dist(p, pen.down)); penUpdate(p); }
     else if (press && (e.buttons & 1)) {
       if (dist(p, press.p) > 5) {
         press.moved = true;
+        if (press.h.kind === 'bond') { tune = tuneStart(press.h.bond.id, press.p, null); if (tune) tuneDrag(tune, p, e.shiftKey); else note = '環の結合は動かせない'; }
         if (press.h.kind === 'stamp' || press.h.kind === 'none') {
           const snap = snapshot(), a = addAtom(press.p.x, press.p.y);
           penStart(a.id, snap, press.p); pen.moved = dist(p, press.p); penUpdate(p);
         }
       }
-    } else hover = hit(p);
+    } else { hover = hit(p); note = ''; }
     draw();
   });
   cv.addEventListener('pointerup', e => {
     const p = pos(e); pointer = p;
     if (grab) { if (grab.moved) history.push(grab.snap); grab = null; hover = hit(p); draw(); return; }
+    if (tune) { if (tune.moved) history.push(tune.snap); tune = null; press = null; hover = hit(p); draw(); return; }
     if (e.button !== 0) return;
     if (pen && pen.mode === 'drag') {
       if (pen.moved < 4 && pen.steps.length === 0 && pen.created.size === 0) pen.mode = 'latch';
@@ -680,8 +754,12 @@
   }
   window.addEventListener('keydown', e => {
     if ((e.metaKey || e.ctrlKey) && e.code === 'KeyZ') { e.preventDefault(); typing = null; word = null; undo(); hover = hit(pointer); draw(); return; }
+    if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !e.metaKey && !e.ctrlKey && !typing && !pen && !word) {
+      const sign = e.code === 'ArrowRight' ? 1 : -1;
+      if (tuneKey(e.shiftKey ? 0 : sign * rad(1), e.shiftKey ? sign : 0, e.altKey)) { e.preventDefault(); draw(); return; }
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.code === 'Escape') { if (pen) penCancel(); if (grab) { restore(grab.snap); grab = null; } typing = null; word = null; draw(); return; }
+    if (e.code === 'Escape') { if (pen) penCancel(); if (grab) { restore(grab.snap); grab = null; } if (tune) { restore(tune.snap); tune = null; } typing = null; word = null; draw(); return; }
     if (e.code === 'Enter') {
       if (word) { const core = coreFor(word.text); word = null; if (core) placeCore(core, pointer); hover = hit(pointer); }
       commitTyping(); draw(); return;
@@ -909,12 +987,14 @@
   function setHint() {
     const ringName = ringArom && ringN === 6 ? 'ベンゼン環' : `${ringN}員環`;
     let t = '';
-    if (grab) t = grab.copy ? '離すと複製を置く。Esc でやめる' : '離すと移動を確定。Esc でやめる';
+    if (note) t = note;
+    else if (tune) t = '離すと確定。標準に合うと青くなる。Shift を押している間は、その先の向きを保つ';
+    else if (grab) t = grab.copy ? '離すと複製を置く。Esc でやめる' : '離すと移動を確定。Esc でやめる';
     else if (word) t = coreFor(word.text) ? 'クリックまたは Enter で置く' : '骨格名を入力中（indole, py, naph, quinoline, furan …）';
     else if (typing) t = preview && preview.mode === 'skeleton' ? `骨格をつなぐ。Tab でつなぐ位置が変わる（${preview.count} か所）。Enter で確定` : preview && preview.mode === 'sprout' ? 'スペースで伸びる。← → で向き、↑ ↓ で楔と破線。Enter で確定、Esc でやめる' : '原子を置き換える。Enter で確定、Esc でやめる';
     else if (pen) t = pen.mode === 'latch' ? '動かしてクリックで結合を確定、そのまま次へ。同じ場所をもう一度クリックか Esc で終わる' : '離すと確定。戻ると取り消し';
     else if (hover.kind === 'atom') t = '打つと置き換わる。スペースで結合が生える（n, ␣ome, ␣␣oh, =o, ␣#n）。Delete で消す';
-    else if (hover.kind === 'bond') t = 'クリックで 単 → 二重 → 三重。↑ で楔、↓ で破線（細い側はポインタに近い端）';
+    else if (hover.kind === 'bond') t = 'クリックで結合次数。ドラッグか ← → で角度、Shift+← → で長さ（⌥ で先の向きを保つ）。↑ ↓ で楔と破線';
     else if (hover.kind === 'ring') t = 'クリックで二重結合を入れる / 外す';
     else if (hover.kind === 'stamp') t = `クリックで${ringName}を置く。数字キー 3–8 で員数が変わる` + (hover.how === 'free' ? '。ドラッグなら鎖' : '');
     else t = doc.atoms.length ? '原子から引く / 結合の横をクリック / ⌥ドラッグで複製、⌘ドラッグで移動' : 'クリックで環、ドラッグで鎖、名前を打つと骨格';
@@ -943,6 +1023,18 @@
     for (const b of doc.bonds) { ctx.strokeStyle = pending.has(b.id) ? ACCENT : INK; drawBond(b); }
     for (const a of doc.atoms) drawLabel(a);
 
+    const ti = tuneInfo();
+    if (ti) {
+      const ux = (ti.g.x - ti.P.x) / ti.len, uy = (ti.g.y - ti.P.y) / ti.len, DIM = css('--muted-foreground', '#64748b');
+      if (ti.onAngle) { ctx.strokeStyle = ACCENT; ctx.lineWidth = 2.4; line(ti.P.x, ti.P.y, ti.g.x, ti.g.y); ctx.globalAlpha = 0.35; ctx.lineWidth = 1; ctx.setLineDash([3, 4]); line(ti.g.x, ti.g.y, ti.g.x + ux * 26, ti.g.y + uy * 26); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+      if (ti.onLen) { ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(ti.g.x, ti.g.y, 3.4, 0, TAU); ctx.fill(); }
+      ctx.font = `11px ${FONT}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+      let x = ti.g.x - uy * 16 + ux * 6 - 18; const y = ti.g.y + ux * 16 + uy * 6;
+      const parts = [];
+      if (ti.bondAngle != null) parts.push([`${ti.bondAngle.toFixed(ti.onAngle ? 0 : 1)}°`, ti.onAngle]);
+      parts.push([`${Math.round(ti.len / L * 100)}%`, ti.onLen]);
+      parts.forEach(([text, on]) => { ctx.fillStyle = on ? ACCENT : DIM; ctx.fillText(text, x, y); x += ctx.measureText(text).width + 6; });
+    }
     if (!pen && !word && !typing && hover.kind === 'stamp') drawPlan(hover.plan);
     if (preview && preview.mode !== 'replace') drawSprout();
     if (word) drawWord();
@@ -982,9 +1074,9 @@
 
   window.__proto = {
     state: () => ({
-      atoms: doc.atoms.map(a => ({ id: a.id, label: a.label ? a.label.join('') : 'C', deg: bondsOf(a.id).length, x: Math.round(a.x), y: Math.round(a.y) })),
+      atoms: doc.atoms.map(a => ({ id: a.id, label: a.label ? a.label.join('') : 'C', deg: bondsOf(a.id).length, x: Math.round(a.x), y: Math.round(a.y), px: a.x, py: a.y })),
       bonds: doc.bonds.map(b => ({ a: b.a, b: b.b, order: b.order, stereo: b.stereo || null, len: Math.round(dist(A(b.a), A(b.b)) * 10) / 10 })),
-      rings: rings().rings.map(r => r.length), ringN, ringArom, pen: pen ? pen.mode : null, hover: hover.kind + (hover.how ? ':' + hover.how : ''), pointer: { x: Math.round(pointer.x), y: Math.round(pointer.y) }, word: word ? word.text : null, typing: typing ? typing.text : null,
+      rings: rings().rings.map(r => r.length), ringN, ringArom, pen: pen ? pen.mode : null, hover: hover.kind + (hover.how ? ':' + hover.how : ''), tune: (() => { const i = tuneInfo(); return i ? { onAngle: i.onAngle, onLen: i.onLen, bondAngle: i.bondAngle } : null; })(), pointer: { x: Math.round(pointer.x), y: Math.round(pointer.y) }, word: word ? word.text : null, typing: typing ? typing.text : null,
     }),
   };
 })();

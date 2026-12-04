@@ -97,6 +97,43 @@ await clear(); await move(200,200); await keys(['6']); await p.mouse.down(); awa
   await move(me.x,me.y); await keys(['i','n','d','o','l','e','Enter']); s = await raw();
   ok('a name alone turns the atom into a skeleton atom', s.atoms.length===n2+8 && s.rings.slice().sort().join()==='5,6,6,6', [s.atoms.length,s.rings]);
 }
+// K adjust a drawn bond
+await clear(); await move(200,300); await p.mouse.down(); await move(200+30*5.2,302,40); await p.mouse.up(); s = await raw();
+{ const byId = st => new Map(st.atoms.map(a=>[a.id,a])), ids = s.atoms.slice().sort((a,b)=>a.x-b.x).map(a=>a.id);
+  const P = (st,i) => byId(st).get(ids[i]), D = (a,b) => Math.hypot(a.px-b.px,a.py-b.py), AN = (a,b) => Math.atan2(b.py-a.py,b.px-a.px)*180/Math.PI;
+  const same = (s1,s2,i) => Math.abs(P(s1,i).px-P(s2,i).px)<0.01 && Math.abs(P(s1,i).py-P(s2,i).py)<0.01;
+  const near = (v,w,tol) => Math.abs(((v-w+540)%360)-180) <= tol;
+  const grabAt = (st,i,j) => [P(st,i).px+(P(st,j).px-P(st,i).px)*0.62, P(st,i).py+(P(st,j).py-P(st,i).py)*0.62];
+  const dragBond = async (st,i,j,dx,dy) => { const [x,y] = grabAt(st,i,j); await move(x,y); await p.mouse.down(); await move(x+dx,y+dy,10); await p.mouse.up(); };
+  const s0 = s; ok('chain for adjusting', ids.length===6, ids.length);
+  await dragBond(s0,4,5,6,-22); let s1 = await raw();
+  ok('dragging an end bond moves only the end atom', !same(s0,s1,5) && [0,1,2,3,4].every(i=>same(s0,s1,i)), [P(s1,5).px,P(s1,5).py]);
+  await undo();
+  await dragBond(s0,2,3,4,-26); s1 = await raw();
+  ok('rigid: atoms beyond move, the rest stay', [3,4,5].every(i=>!same(s0,s1,i)) && [0,1,2].every(i=>same(s0,s1,i)), null);
+  ok('rigid: lengths beyond are kept', Math.abs(D(P(s1,3),P(s1,4))-34)<0.01 && Math.abs(D(P(s1,4),P(s1,5))-34)<0.01, [D(P(s1,3),P(s1,4)),D(P(s1,4),P(s1,5))]);
+  ok('rigid: the angle at the moved atom is kept', near(AN(P(s1,3),P(s1,4))-AN(P(s1,2),P(s1,3)), AN(P(s0,3),P(s0,4))-AN(P(s0,2),P(s0,3)), 0.01), null);
+  await undo();
+  await p.keyboard.down('Shift'); await dragBond(s0,2,3,4,-26); await p.keyboard.up('Shift'); s1 = await raw();
+  ok('shift-drag: bonds beyond keep their direction and length', near(AN(P(s1,3),P(s1,4)), AN(P(s0,3),P(s0,4)), 0.01) && Math.abs(D(P(s1,4),P(s1,5))-34)<0.01 && !same(s0,s1,5) && same(s0,s1,2), null);
+  await undo();
+  { const [x,y] = grabAt(s0,2,3); await move(x,y); await p.keyboard.down('Alt'); for (let i=0;i<4;i++) await p.keyboard.press('ArrowRight'); await p.keyboard.up('Alt'); }
+  s1 = await raw(); ok('option arrow turns the bond and keeps the direction beyond', near(AN(P(s1,2),P(s1,3)), AN(P(s0,2),P(s0,3))+4, 0.01) && near(AN(P(s1,3),P(s1,4)), AN(P(s0,3),P(s0,4)), 0.01), null);
+  await undo();
+  { const [x,y] = grabAt(s0,2,3); await move(x+1,y); await move(x,y); for (let i=0;i<5;i++) await p.keyboard.press('ArrowRight'); }
+  s1 = await raw(); ok('right arrow turns the bond one degree per press', near(AN(P(s1,2),P(s1,3)), AN(P(s0,2),P(s0,3))+5, 0.01) && Math.abs(D(P(s1,2),P(s1,3))-34)<0.01, AN(P(s1,2),P(s1,3))-AN(P(s0,2),P(s0,3)));
+  await p.keyboard.down('Shift'); for (let i=0;i<3;i++) await p.keyboard.press('ArrowRight'); await p.keyboard.up('Shift');
+  s1 = await raw(); ok('shift arrow changes the length one point per press', Math.abs(D(P(s1,2),P(s1,3))-37)<0.01 && Math.abs(D(P(s1,3),P(s1,4))-34)<0.01, D(P(s1,2),P(s1,3)));
+  await undo(); s1 = await raw(); ok('one undo restores all key nudges', [0,1,2,3,4,5].every(i=>same(s0,s1,i)), null);
+  { const [x,y] = grabAt(s0,4,5), a = AN(P(s0,4),P(s0,5))*Math.PI/180, nx = -Math.sin(a), ny = Math.cos(a);
+    await move(x,y); await p.mouse.down(); await move(x+nx*13,y+ny*13,8); let mid = await raw(); await move(x+nx*2.2,y+ny*2.2,6); const held = await raw(); await p.mouse.up(); s1 = await raw();
+    ok('a drag off the standard angle is not locked', mid.tune && mid.tune.onAngle===false, mid.tune);
+    ok('near the standard angle and length the bond locks and reports it', held.tune && held.tune.onAngle && held.tune.onLen && same(s0,s1,5), held.tune);
+    ok('the readout gives the bond angle at the pivot', Math.abs(held.tune.bondAngle-120)<0.01, held.tune); }
+  await click(520,150); s = await raw(); const ring = s.atoms.slice(-6), r0 = ring[0], r1 = ring[1];
+  await move((r0.px+r1.px)/2,(r0.py+r1.py)/2); await p.mouse.down(); await move((r0.px+r1.px)/2+15,(r0.py+r1.py)/2-15,8); await p.mouse.up(); s1 = await raw();
+  ok('a ring bond does not move', s1.atoms.slice(-6).every((a,i)=>Math.abs(a.px-ring[i].px)<0.01 && Math.abs(a.py-ring[i].py)<0.01) && s1.atoms.length===s.atoms.length, null);
+}
 } catch (e) { res.push('FAIL threw ' + String(e)); }
 res.push('errors ' + JSON.stringify(errs));
 await p.shot({type:"jpeg",maxEdge:960,quality:80});
