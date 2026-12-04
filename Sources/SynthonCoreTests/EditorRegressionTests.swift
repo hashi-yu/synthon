@@ -911,6 +911,46 @@ private final class Sequence {
             },
             "\(s.atoms.map(\.point))"
         )
+
+        // P native key decoding.
+        func decode(_ code: UInt16, _ characters: String, _ shift: Bool) -> EditorKey? {
+            EditorKeyDecoder.key(keyCode: code, characters: characters, shift: shift)
+        }
+        report.verify(
+            "JIS Shift+minus decodes as a double bond",
+            decode(27, "=", true) == .equals,
+            String(describing: decode(27, "=", true))
+        )
+        report.verify(
+            "ANSI equals decodes as a double bond",
+            decode(24, "=", false) == .equals,
+            String(describing: decode(24, "=", false))
+        )
+        report.verify(
+            "a caret on the equals key is not a double bond",
+            decode(24, "^", true) == nil,
+            String(describing: decode(24, "^", true))
+        )
+        report.verify(
+            "a tilde on the equals key is not a double bond",
+            decode(24, "~", true) == nil,
+            String(describing: decode(24, "~", true))
+        )
+        report.verify(
+            "JIS Shift+3 decodes as a triple bond",
+            decode(20, "#", true) == .hash,
+            String(describing: decode(20, "#", true))
+        )
+        report.verify(
+            "an input method fallback still decodes JIS Shift+minus",
+            decode(27, "", true) == .equals,
+            String(describing: decode(27, "", true))
+        )
+        report.verify(
+            "letters decode by key code under a Japanese input source",
+            decode(45, "ん", false) == .letter("n"),
+            String(describing: decode(45, "ん", false))
+        )
     }
 
     private func edgePoint(_ a: AtomView, _ b: AtomView, _ offset: Double) -> Point2D {
@@ -1103,7 +1143,7 @@ private final class EditorDriver {
         case "ArrowUp": return .arrowUp
         case "ArrowDown": return .arrowDown
         case "Tab": return .tab(shift: false)
-        case "-": return nil
+        case "-": return .minus
         default:
             guard key.count == 1, let character = key.first else { return nil }
             if let digit = character.wholeNumberValue, character.isNumber {

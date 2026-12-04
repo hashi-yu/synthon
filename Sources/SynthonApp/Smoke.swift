@@ -471,6 +471,7 @@ private final class Driver {
         case .digit(let digit):
             return [0: 29, 1: 18, 2: 19, 3: 20, 4: 21, 5: 23, 6: 22, 7: 26, 8: 28, 9: 25][digit]
         case .space: return 49
+        case .minus: return 27
         case .equals: return 24
         case .hash: return 20
         case .returnKey: return 36

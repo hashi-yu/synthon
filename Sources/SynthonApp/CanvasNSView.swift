@@ -429,55 +429,11 @@ final class CanvasNSView: NSView {
     }
 
     private func editorKey(_ event: NSEvent) -> EditorKey? {
-        let shift = event.modifierFlags.contains(.shift)
-        switch event.keyCode {
-        case 36, 76: return .returnKey
-        case 53: return .escape
-        case 48: return .tab(shift: shift)
-        case 51: return .backspace
-        case 117: return .forwardDelete
-        case 123: return .arrowLeft
-        case 124: return .arrowRight
-        case 125: return .arrowDown
-        case 126: return .arrowUp
-        case 49: return .space
-        case 24: return .equals
-        case 20: return shift ? .hash : .digit(3)
-        case 27: return nil
-        case 18: return .digit(1)
-        case 19: return .digit(2)
-        case 21: return .digit(4)
-        case 22: return .digit(6)
-        case 23: return .digit(5)
-        case 25: return .digit(9)
-        case 26: return .digit(7)
-        case 28: return .digit(8)
-        case 29: return .digit(0)
-        case 82: return .digit(0)
-        case 83: return .digit(1)
-        case 84: return .digit(2)
-        case 85: return .digit(3)
-        case 86: return .digit(4)
-        case 87: return .digit(5)
-        case 88: return .digit(6)
-        case 89: return .digit(7)
-        case 91: return .digit(8)
-        case 92: return .digit(9)
-        default:
-            guard let character = letter(for: event.keyCode) else { return nil }
-            return .letter(character)
-        }
-    }
-
-    /// ANSI letter key codes, so a Japanese input source does not change them.
-    private func letter(for keyCode: UInt16) -> Character? {
-        let map: [UInt16: Character] = [
-            0: "a", 11: "b", 8: "c", 2: "d", 14: "e", 3: "f", 5: "g", 4: "h",
-            34: "i", 38: "j", 40: "k", 37: "l", 46: "m", 45: "n", 31: "o",
-            35: "p", 12: "q", 15: "r", 1: "s", 17: "t", 32: "u", 9: "v",
-            13: "w", 7: "x", 16: "y", 6: "z"
-        ]
-        return map[keyCode]
+        EditorKeyDecoder.key(
+            keyCode: event.keyCode,
+            characters: event.characters ?? "",
+            shift: event.modifierFlags.contains(.shift)
+        )
     }
 
     private func modifiers(_ event: NSEvent) -> EditorModifiers {
