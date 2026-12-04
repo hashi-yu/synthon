@@ -38,7 +38,9 @@
   let doc = { atoms: [], bonds: [], nid: 1 };
   let version = 0;
   const history = [];
-  let ringN = 6, ringArom = true;
+  const BOND = order => ({ kind: 'bond', order });
+  const RING = (size, arom = false) => ({ kind: 'ring', size, arom: !!arom });
+  let place = BOND(1);
   let hover = { kind: 'none' };
   let pointer = { x: -999, y: -999 };
   let pen = null, press = null, typing = null, hot = null, word = null;
@@ -202,18 +204,72 @@
     rest.sort((p, q) => angDiff(p.ang, first[0].ang) - angDiff(q.ang, first[0].ang));
     return [...first, ...rest].filter(q => open(q) > 7);
   }
+  const normAng = a => ((a % TAU) + TAU) % TAU;
+  // A substituent on the outward axis turns aside to make room for a new bond:
+  // it takes the nearer 30° slot, the new bond the other. Everything beyond the
+  // substituent turns rigidly with it. Returns the preview move, or null.
+  function roomFor(atom, seg) {
+    if (!seg || seg.order !== 1 || seg.turn !== 0) return null;
+    const bs = bondsOf(atom.id);
+    if (bs.length !== 3) return null;
+    const info = bs.map(b => {
+      const other = A(b.a === atom.id ? b.b : b.a);
+      return { bond: b, other, angle: Math.atan2(other.y - atom.y, other.x - atom.x) };
+    });
+    const ringBonds = rings().byBond;
+    let best = null;
+    info.forEach((q, i) => {
+      const j = (i + 1) % 3, k = (i + 2) % 3;
+      const d = normAng(info[k].angle - info[j].angle);
+      const gap = d > Math.PI ? d : TAU - d;
+      const start = d > Math.PI ? info[j].angle : info[k].angle;
+      const outward = normAng(start + gap / 2);
+      if (angDiff(q.angle, outward) > rad(1)) return;
+      const inner = angDiff(info[j].angle, info[k].angle);
+      const cand = { outward, subAngle: q.angle, other: q.other, bond: q.bond,
+        inRing: ringBonds.has(q.bond.id), score: Math.abs(inner - rad(120)) };
+      if (!best || (best.inRing && !cand.inRing) || (best.inRing === cand.inRing && cand.score < best.score)) best = cand;
+    });
+    if (!best || best.inRing) return null;
+    const minus = { sub: best.outward - rad(30), fresh: best.outward + rad(30) };
+    const plus = { sub: best.outward + rad(30), fresh: best.outward - rad(30) };
+    const turnMinus = angDiff(best.subAngle, minus.sub), turnPlus = angDiff(best.subAngle, plus.sub);
+    const slot = turnPlus < turnMinus - 1e-9 ? plus : minus;
+    const delta = slot.sub - best.subAngle, c = Math.cos(delta), sn = Math.sin(delta);
+    const moved = new Set([best.other.id]), queue = [best.other.id];
+    while (queue.length) {
+      const u = queue.pop();
+      for (const b of bondsOf(u)) {
+        if (b.id === best.bond.id) continue;
+        const v = b.a === u ? b.b : b.a;
+        if (!moved.has(v)) { moved.add(v); queue.push(v); }
+      }
+    }
+    if (moved.has(atom.id)) return null;
+    const base = new Map([...moved].map(id => [id, { x: A(id).x, y: A(id).y }]));
+    const target = new Map([...moved].map(id => {
+      const o = base.get(id), dx = o.x - atom.x, dy = o.y - atom.y;
+      return [id, { x: atom.x + dx * c - dy * sn, y: atom.y + dx * sn + dy * c }];
+    }));
+    return { bond: best.bond.id, grabbed: best.other.id, pivot: atom.id, ids: moved, base, target,
+      angle: slot.sub, newAngle: slot.fresh,
+      newPoint: { x: atom.x + L * Math.cos(slot.fresh), y: atom.y + L * Math.sin(slot.fresh) } };
+  }
   // A typed chain: one segment per bond symbol. Each segment keeps its own
   // turn, which the arrow keys change.
-  function chainFrom(atom, segs) {
-    const norm = a => ((a % TAU) + TAU) % TAU, pts = [];
+  function chainFrom(atom, segs, room = null) {
+    const norm = normAng, pts = [];
     let cur = atom, prevAng = null, alts = [];
     segs.forEach((seg, k) => {
       let opts, def;
       if (k === 0) {
         const c = sproutCandidates(atom);
         if (!c.length) c.push({ x: atom.x + L, y: atom.y, ang: 0 });
-        opts = c.map(q => norm(q.ang)).sort((p, q) => p - q);
-        def = opts.indexOf(norm(c[0].ang));
+        opts = c.map(q => norm(q.ang));
+        if (room && !opts.some(a => angDiff(a, room.newAngle) < 1e-9)) opts.push(norm(room.newAngle));
+        opts.sort((p, q) => p - q);
+        def = room ? opts.findIndex(a => angDiff(a, norm(room.newAngle)) < 1e-9) : opts.indexOf(norm(c[0].ang));
+        if (def < 0) def = 0;
       } else {
         opts = [prevAng - rad(60), prevAng, prevAng + rad(60)];
         const room = a => {
@@ -239,17 +295,19 @@
     if (core) return skeletonPreview(atom, core);
     const fits = parsed.free >= orderSum(atom.id);
     if (!typing.segs.length) return { mode: 'replace', atom, label: parsed.label, bad: !fits };
-    const { pts, alts } = chainFrom(atom, typing.segs.length ? typing.segs : [{ order: 1, turn: 0 }]);
-    return { mode: 'sprout', atom, label: parsed.label, pts, alts };
+    const segs = typing.segs.length ? typing.segs : [{ order: 1, turn: 0 }];
+    const room = roomFor(atom, segs[0]);
+    const { pts, alts } = chainFrom(atom, segs, room);
+    return { mode: 'sprout', atom, label: parsed.label, pts, alts, room };
   }
 
   // ---------- named skeletons ----------
   function buildCore(spec) {
-    const saved = doc, keep = [ringN, ringArom];
+    const saved = doc, keep = place;
     doc = { atoms: [], bonds: [], nid: 1 };
-    const ring = (n, arom) => { ringN = n; ringArom = !!arom; return realizePlan(freePlan({ x: 0, y: 0 })); };
+    const ring = (n, arom) => { place = RING(n, arom); return realizePlan(freePlan({ x: 0, y: 0 })); };
     const fuse = (a, b, n, arom) => {
-      ringN = n; ringArom = !!arom;
+      place = RING(n, arom);
       const c = { x: doc.atoms.reduce((s, p) => s + p.x, 0) / doc.atoms.length, y: doc.atoms.reduce((s, p) => s + p.y, 0) / doc.atoms.length };
       const m = { x: (A(a).x + A(b).x) / 2, y: (A(a).y + A(b).y) / 2 };
       return realizePlan(fusedPlan(bondBetween(a, b), { x: 2 * m.x - c.x, y: 2 * m.y - c.y }));
@@ -259,7 +317,7 @@
     const flip = () => doc.atoms.forEach(a => { a.y = -a.y; });
     spec({ ring, fuse, set, dbl, flip });
     const out = doc;
-    doc = saved; [ringN, ringArom] = keep; version++;
+    doc = saved; place = keep; version++;
     const cx = out.atoms.reduce((s, p) => s + p.x, 0) / out.atoms.length, cy = out.atoms.reduce((s, p) => s + p.y, 0) / out.atoms.length;
     out.atoms.forEach(a => { a.x -= cx; a.y -= cy; });
     return out;
@@ -341,14 +399,14 @@
       return v.id != null && w.id != null && bondBetween(v.id, w.id);
     });
     if (complete) return null;
-    return { verts: out, arom: ringArom && ringN === 6 };
+    return { verts: out, arom: place.kind === 'ring' && place.size === 6 && place.arom };
   }
   function polygon(center, start, step, n) {
     const R = dist(center, start), a0 = Math.atan2(start.y - center.y, start.x - center.x);
     return Array.from({ length: n }, (_, k) => ({ x: center.x + R * Math.cos(a0 + k * step), y: center.y + R * Math.sin(a0 + k * step) }));
   }
   function fusedPlan(bond, p) {
-    const a = A(bond.a), b = A(bond.b), n = ringN;
+    const a = A(bond.a), b = A(bond.b), n = place.size;
     const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, len = dist(a, b);
     let nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len;
     if ((p.x - mx) * nx + (p.y - my) * ny < 0) { nx = -nx; ny = -ny; }
@@ -360,13 +418,19 @@
     return planFromVerts(polygon(c, a, Math.sign(step) * TAU / n, n));
   }
   function vertexPlan(t, nb) {
-    const n = ringN, R = L / (2 * Math.sin(Math.PI / n)), d = dist(t, nb);
+    const n = place.size, R = L / (2 * Math.sin(Math.PI / n)), d = dist(t, nb);
     const c = { x: t.x + (t.x - nb.x) / d * R, y: t.y + (t.y - nb.y) / d * R };
     return planFromVerts(polygon(c, t, TAU / n, n));
   }
   function freePlan(p) {
-    const n = ringN, R = L / (2 * Math.sin(Math.PI / n));
+    const n = place.size, R = L / (2 * Math.sin(Math.PI / n));
     return planFromVerts(polygon(p, { x: p.x, y: p.y - R }, TAU / n, n));
+  }
+  // A bond setting places one standard bond from the pointer, 30° above the
+  // horizontal on screen.
+  function bondPlan(p, order) {
+    const q = { x: p.x + L * Math.cos(rad(-30)), y: p.y + L * Math.sin(rad(-30)) };
+    return { verts: [{ x: p.x, y: p.y, id: null }, { x: q.x, y: q.y, id: null }], arom: false, kind: 'bond', order };
   }
 
   function hit(p) {
@@ -376,6 +440,17 @@
     if (nbd) return { kind: 'bond', bond: nbd.bond };
     const ring = ringAt(p);
     if (ring) return { kind: 'ring', ring };
+    if (place.kind === 'bond') {
+      const t = nearestAtom(p, 62);
+      if (t) {
+        const nb = neighbors(t.id);
+        const beyond = nb.length === 1 && (p.x - t.x) * (t.x - nb[0].x) + (p.y - t.y) * (t.y - nb[0].y) > 0;
+        if (beyond) return { kind: 'none' };
+      }
+      if (nearestBond(p, 46, false)) return { kind: 'none' };
+      if (!nearestAtom(p, 1.5 * L)) return { kind: 'stamp', plan: bondPlan(p, place.order), how: 'free' };
+      return { kind: 'none' };
+    }
     const t = nearestAtom(p, 62), side = nearestBond(p, 46, true);
     if (t) {
       const nb = neighbors(t.id);
@@ -423,7 +498,10 @@
   }
   function realizePlan(plan) {
     const ids = plan.verts.map(v => v.id != null ? v.id : addAtom(v.x, v.y).id);
-    ids.forEach((id, i) => { const j = ids[(i + 1) % ids.length]; if (!bondBetween(id, j)) addBond(id, j); });
+    ids.forEach((id, i) => {
+      const j = ids[(i + 1) % ids.length];
+      if (!bondBetween(id, j)) { const b = addBond(id, j); if (plan.order) b.order = plan.order; }
+    });
     if (plan.arom) aromatize(ids, false);
     return ids;
   }
@@ -565,6 +643,7 @@
     if (!pv) return;
     if (pv.mode === 'sprout' || pv.mode === 'skeleton') {
       pushUndo();
+      if (pv.mode === 'sprout' && pv.room) pv.room.ids.forEach(id => { const p = pv.room.target.get(id); A(id).x = p.x; A(id).y = p.y; });
       let from = pv.atom.id;
       pv.pts.forEach((q, i) => {
         const n = addAtom(q.x, q.y), b = addBond(from, n.id); b.order = q.order; b.stereo = q.stereo; from = n.id;
@@ -813,12 +892,16 @@
     if (digit && word) word = null;
     if (digit && !typing) {
       const d = +digit[1];
-      if (d >= 3 && d <= 8) {
-        e.preventDefault();
-        if (d === 6) { ringArom = ringN === 6 ? !ringArom : true; ringN = 6; } else { ringN = d; ringArom = false; }
-        if (!pen) hover = hit(pointer);
-        draw();
-      }
+      if (d === 1) place = BOND(1);
+      else if (d === 2) place = BOND(2);
+      else if (d >= 3 && d <= 8) {
+        place = d === 6
+          ? (place.kind === 'ring' && place.size === 6 && !place.arom ? RING(6, true) : RING(6, false))
+          : RING(d);
+      } else return;
+      e.preventDefault();
+      if (!pen) hover = hit(pointer);
+      draw();
       return;
     }
     if (letter || digit) {
@@ -967,6 +1050,16 @@
   }
   function drawPlan(plan) {
     const v = plan.verts, n = v.length;
+    if (plan.kind === 'bond') {
+      const a = v[0], b = v[1], len = dist(a, b) || 1, ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+      const nx = -uy, ny = ux;
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.55;
+      (plan.order === 2 ? [-2.4, 2.4] : plan.order === 3 ? [-4, 0, 4] : [0]).forEach(o => {
+        line(a.x + nx * o, a.y + ny * o, b.x + nx * o, b.y + ny * o);
+      });
+      ctx.globalAlpha = 1;
+      return;
+    }
     const c = { x: v.reduce((s, p) => s + p.x, 0) / n, y: v.reduce((s, p) => s + p.y, 0) / n };
     ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.55;
     v.forEach((a, i) => {
@@ -984,8 +1077,11 @@
     }
     ctx.globalAlpha = 1;
   }
+  function placeName() {
+    if (place.kind === 'bond') return place.order === 2 ? '二重結合' : '単結合';
+    return place.size === 6 && place.arom ? 'ベンゼン環' : `${place.size}員環`;
+  }
   function setHint() {
-    const ringName = ringArom && ringN === 6 ? 'ベンゼン環' : `${ringN}員環`;
     let t = '';
     if (note) t = note;
     else if (tune) t = '離すと確定。標準に合うと青くなる。Shift を押している間は、その先の向きを保つ';
@@ -996,8 +1092,8 @@
     else if (hover.kind === 'atom') t = '打つと置き換わる。スペースで結合が生える（n, ␣ome, ␣␣oh, =o, ␣#n）。Delete で消す';
     else if (hover.kind === 'bond') t = 'クリックで結合次数。ドラッグか ← → で角度、Shift+← → で長さ（⌥ で先の向きを保つ）。↑ ↓ で楔と破線';
     else if (hover.kind === 'ring') t = 'クリックで二重結合を入れる / 外す';
-    else if (hover.kind === 'stamp') t = `クリックで${ringName}を置く。数字キー 3–8 で員数が変わる` + (hover.how === 'free' ? '。ドラッグなら鎖' : '');
-    else t = doc.atoms.length ? '原子から引く / 結合の横をクリック / ⌥ドラッグで複製、⌘ドラッグで移動' : 'クリックで環、ドラッグで鎖、名前を打つと骨格';
+    else if (hover.kind === 'stamp') t = `クリックで${placeName()}を置く。数字キー 1–8 で結合か環を選ぶ` + (hover.how === 'free' ? '。ドラッグなら鎖' : '');
+    else t = doc.atoms.length ? `いまは${placeName()}。原子から引く / 結合の横をクリック / ⌥ドラッグで複製、⌘ドラッグで移動` : `いまは${placeName()}。クリックで置く、ドラッグで鎖、名前を打つと骨格`;
     hintEl.textContent = t;
   }
   function draw() {
@@ -1005,6 +1101,9 @@
     INK = css('--foreground', '#0f172a'); ACCENT = css('--brand', '') || css('--primary', '#1d4ed8');
     FONT = getComputedStyle(document.body).fontFamily || 'sans-serif';
     preview = typedPreview();
+    const room = preview && preview.room;
+    const savedRoom = room ? [...room.ids].map(id => ({ id, x: A(id).x, y: A(id).y })) : null;
+    if (room) room.ids.forEach(id => { const p = room.target.get(id); A(id).x = p.x; A(id).y = p.y; });
     ctx.clearRect(0, 0, W, H);
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
 
@@ -1060,6 +1159,7 @@
       }
     }
     setHint();
+    if (savedRoom) savedRoom.forEach(o => { const a = A(o.id); a.x = o.x; a.y = o.y; });
   }
   function resize() {
     const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
@@ -1076,7 +1176,16 @@
     state: () => ({
       atoms: doc.atoms.map(a => ({ id: a.id, label: a.label ? a.label.join('') : 'C', deg: bondsOf(a.id).length, x: Math.round(a.x), y: Math.round(a.y), px: a.x, py: a.y })),
       bonds: doc.bonds.map(b => ({ a: b.a, b: b.b, order: b.order, stereo: b.stereo || null, len: Math.round(dist(A(b.a), A(b.b)) * 10) / 10 })),
-      rings: rings().rings.map(r => r.length), ringN, ringArom, pen: pen ? pen.mode : null, hover: hover.kind + (hover.how ? ':' + hover.how : ''), tune: (() => { const i = tuneInfo(); return i ? { onAngle: i.onAngle, onLen: i.onLen, bondAngle: i.bondAngle } : null; })(), pointer: { x: Math.round(pointer.x), y: Math.round(pointer.y) }, word: word ? word.text : null, typing: typing ? typing.text : null,
+      rings: rings().rings.map(r => r.length),
+      place: place.kind === 'bond' ? (place.order === 2 ? 'double' : 'single') : (place.size === 6 && place.arom ? 'benzene' : `${place.size}-ring`),
+      ringN: place.kind === 'ring' ? place.size : null, ringArom: place.kind === 'ring' && place.arom,
+      room: preview && preview.room ? (() => {
+        const p = preview.room.target.get(preview.room.grabbed);
+        const deg = a => ((a * 180 / Math.PI + 540) % 360) - 180;
+        return { atom: preview.room.grabbed, angle: deg(preview.room.angle), newAngle: deg(preview.room.newAngle),
+          x: p.x, y: p.y, newX: preview.room.newPoint.x, newY: preview.room.newPoint.y };
+      })() : null,
+      pen: pen ? pen.mode : null, hover: hover.kind + (hover.how ? ':' + hover.how : ''), tune: (() => { const i = tuneInfo(); return i ? { onAngle: i.onAngle, onLen: i.onLen, bondAngle: i.bondAngle } : null; })(), pointer: { x: Math.round(pointer.x), y: Math.round(pointer.y) }, word: word ? word.text : null, typing: typing ? typing.text : null,
     }),
   };
 })();
