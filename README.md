@@ -4,7 +4,7 @@ A macOS-native chemical structure editor built with Swift, AppKit, and CoreGraph
 
 ## Status
 
-The drawing method is being redesigned. The stroke-recognition interactions described below are being replaced by a point-and-type method. Try the current direction in [`prototype/draw.html`](prototype/draw.html) and read its grammar in [`prototype/README.md`](prototype/README.md). `SPEC.md` and the Swift sources still describe the previous method.
+The drawing method is being replaced. [`SPEC.md`](SPEC.md) specifies the new point-and-type method, and [`prototype/draw.html`](prototype/draw.html) is its reference implementation. The Swift app and the interactions listed below still use the previous stroke-recognition method until the port lands. [`ROADMAP.md`](ROADMAP.md) lists the phases.
 
 ## Requirements
 

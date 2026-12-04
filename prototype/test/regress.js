@@ -1,0 +1,103 @@
+// Behavior checks for prototype/draw.html.
+//
+// This is the body of an async function. It expects two names in scope:
+//   browser  a Puppeteer-style handle with getPage(name)
+//   PROTO    the absolute path of draw.html
+// It drives the page with real mouse and key events and returns one
+// PASS or FAIL line per case. The Swift port reproduces these cases in
+// SynthonCoreTests.
+const p = await browser.getPage("main");
+await p.setViewport({width: 760, height: 620});
+await p.goto("file://" + PROTO);
+const errs = []; p.on('pageerror', e => errs.push(String(e)));
+const box = await p.evaluate(() => { const r = document.getElementById('cv').getBoundingClientRect(); return {x:r.left,y:r.top}; });
+const raw = () => p.evaluate(() => window.__proto.state());
+const move = async (x,y,steps=8) => p.mouse.move(box.x+x, box.y+y, {steps});
+const click = async (x,y) => { await move(x,y); await p.mouse.down(); await p.mouse.up(); };
+const keys = async (list) => { for (const k of list) { if (k === ' ') await p.keyboard.press('Space'); else if (k.length === 1) await p.keyboard.type(k); else await p.keyboard.press(k); } };
+const undo = async () => { await p.keyboard.down('Meta'); await p.keyboard.press('z'); await p.keyboard.up('Meta'); };
+const clear = async () => { await p.click('#clear'); };
+const ang = (a,b) => Math.round(Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI);
+const lab = s => s.atoms.filter(a=>a.label!=='C').map(a=>a.label+':'+a.deg).sort().join(' ');
+const res = []; const ok = (name, cond, got) => res.push((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' got ' + JSON.stringify(got)));
+let s;
+try {
+// A place
+await click(150,200); s = await raw(); ok('click places benzene', s.atoms.length===6 && s.rings.join()==='6' && s.bonds.filter(b=>b.order===2).length===3, s.rings);
+const maxx = Math.max(...s.atoms.map(a=>a.x));
+await move(maxx+18,200); await keys(['5']); await p.mouse.down(); await p.mouse.up(); s = await raw();
+ok('5 then click fuses a five-ring', s.atoms.length===9 && s.rings.join()==='6,5', s.rings);
+const five = s.atoms.slice(6), low = five.reduce((a,b)=>a.y>b.y?a:b);
+await move(low.x,low.y); await keys(['n','Enter']); s = await raw(); ok('n replaces the atom', lab(s)==='N:2' && s.atoms.length===9, lab(s));
+const top6 = s.atoms.slice(0,6).reduce((a,b)=>a.y<b.y?a:b);
+// B pull then type replaces the tip
+await move(top6.x,top6.y); await p.mouse.down(); await move(top6.x,top6.y-26,6); await p.mouse.up(); await keys(['o','m','e','Enter']); s = await raw();
+ok('pull then type replaces the tip', lab(s)==='N:2 OMe:1' && s.atoms.length===10, lab(s));
+await move(330,330); await p.mouse.down(); await move(330+30*5.2,332,40); await p.mouse.up(); s = await raw();
+ok('drag lays a zigzag chain', s.atoms.length===16 && [...new Set(s.bonds.map(b=>b.len))].join()==='34', s.atoms.length);
+const chain = s.atoms.slice(10).sort((a,b)=>a.x-b.x);
+await click(chain[0].x,chain[0].y); ok('click on atom arms the pen', (await raw()).pen==='latch', null);
+await move(chain[0].x-40,chain[0].y+20,12); await p.mouse.down(); await p.mouse.up(); s = await raw(); ok('second click commits and stays armed', s.atoms.length===17 && s.pen==='latch', [s.atoms.length,s.pen]);
+{ const tip = s.atoms[16]; await move(tip.x-40,tip.y-20,12); await p.mouse.down(); await p.mouse.up(); s = await raw(); ok('third click adds the next bond', s.atoms.length===18 && s.pen==='latch', [s.atoms.length,s.pen]);
+  await p.mouse.down(); await p.mouse.up(); s = await raw(); ok('click without moving ends the pen', s.atoms.length===18 && s.pen===null, [s.atoms.length,s.pen]);
+  await undo(); s = await raw(); ok('each click is one undo step', s.atoms.length===17, s.atoms.length); }
+// C typing grammar
+const mid = chain[2];
+await move(mid.x,mid.y); await keys(['=','o','Enter']); s = await raw(); ok('=o adds a carbonyl', lab(s).includes('O:1') && s.bonds.filter(b=>b.order===2).length===4, lab(s));
+const end = chain[chain.length-1];
+await move(end.x,end.y); await keys([' ','#','n','Enter']); s = await raw(); ok('space #n adds C then N triple', s.atoms.length===20 && s.bonds.some(b=>b.order===3), s.atoms.length);
+await move(chain[4].x,chain[4].y); await keys(['-','Escape']); s = await raw(); ok('- no longer starts a bond', s.atoms.length===20 && s.typing===null, [s.atoms.length,s.typing]);
+await move(chain[4].x,chain[4].y); await keys([' ',' ','o','h','Enter']); s = await raw(); ok('two spaces then oh', s.atoms.length===22 && lab(s).split(' ').filter(x=>x==='O:1').length===2, lab(s));
+await move(chain[3].x,chain[3].y); await keys([' ',' ','Backspace','Enter']); s = await raw(); ok('backspace removes one bond', s.atoms.length===23, s.atoms.length);
+// D enter only
+await move(chain[1].x,chain[1].y); await keys([' ']); await new Promise(r=>setTimeout(r,2600)); s = await raw(); ok('waiting does not commit', s.atoms.length===23 && s.typing!==null, [s.atoms.length,s.typing]);
+await keys(['Enter']); s = await raw(); ok('Enter commits', s.atoms.length===24, s.atoms.length);
+await move(chain[1].x,chain[1].y); await keys([' ','o','m','e']); await click(640,80); s = await raw(); ok('click elsewhere drops unconfirmed typing', !lab(s).includes('OMe:1 OMe:1') && s.typing===null, lab(s));
+// E erase
+await undo(); const before = (await raw()).atoms.length;
+await move(mid.x,mid.y); await p.mouse.down({button:'right'}); await p.mouse.up({button:'right'}); ok('right-click does not erase', (await raw()).atoms.length===before, null);
+await keys(['Delete']); s = await raw(); ok('Delete erases the hovered atom', s.atoms.length<before, s.atoms.length); await undo();
+// F mirrored second substituent + arrows
+await clear(); await move(200,200); await keys(['6']); await p.mouse.down(); await p.mouse.up(); s = await raw();
+const top = s.atoms.reduce((a,b)=>a.y<b.y?a:b);
+await move(top.x,top.y); await keys([' ','ArrowLeft','Enter']); s = await raw(); const a1 = ang(top, s.atoms[6]);
+await move(top.x,top.y); await keys([' ','Enter']); s = await raw(); const a2 = ang(top, s.atoms[7]);
+ok('second substituent mirrors the first', a1===-120 && a2===-60, [a1,a2]);
+// G duplicate and move
+const n0 = s.atoms.length, c0 = s.atoms[2];
+await move(c0.x,c0.y); await p.keyboard.down('Alt'); await p.mouse.down(); await move(c0.x+200,c0.y+60,10); await p.mouse.up(); await p.keyboard.up('Alt'); s = await raw();
+ok('alt-drag duplicates the molecule', s.atoms.length===2*n0 && s.bonds.length===2*8 && s.rings.join()==='6,6', [s.atoms.length,s.bonds.length]);
+const moved0 = s.atoms[n0];
+await move(moved0.x,moved0.y); await p.keyboard.down('Meta'); await p.mouse.down(); await move(moved0.x+50,moved0.y+100,10); await p.mouse.up(); await p.keyboard.up('Meta'); s = await raw();
+ok('cmd-drag moves the molecule', s.atoms.length===2*n0 && Math.abs(s.atoms[n0].x-moved0.x-50)<=1 && Math.abs(s.atoms[n0].y-moved0.y-100)<=1 && s.atoms[0].x===top.x, [s.atoms[n0].x-moved0.x, s.atoms[n0].y-moved0.y]);
+await undo(); await undo(); s = await raw(); ok('undo restores before duplicate', s.atoms.length===n0, s.atoms.length);
+// H skeleton by name
+await move(560,400); await keys(['i','n','d','o','l','e']); await p.mouse.down(); await p.mouse.up(); s = await raw();
+ok('typed indole places the skeleton', s.atoms.length===n0+9 && lab(s)==='N:2', lab(s));
+// I stereo
+await clear(); await move(200,200); await keys(['6']); await p.mouse.down(); await p.mouse.up(); s = await raw();
+{ const tp = s.atoms.reduce((a,b)=>a.y<b.y?a:b);
+  await move(tp.x,tp.y); await keys([' ','ArrowUp','o','h','Enter']); s = await raw(); let b = s.bonds[s.bonds.length-1];
+  ok('up arrow while growing makes a wedge from the origin', b.stereo==='wedge' && b.a===tp.id && lab(s)==='O:1', b);
+  const o = s.atoms[s.atoms.length-1];
+  await move(tp.x+(o.x-tp.x)*0.4, tp.y+(o.y-tp.y)*0.4); await keys(['ArrowDown']); s = await raw(); b = s.bonds[s.bonds.length-1];
+  ok('down arrow on a bond makes a hash', b.stereo==='hash' && b.a===tp.id, b);
+  await keys(['ArrowUp']); s = await raw(); b = s.bonds[s.bonds.length-1]; ok('up arrow on a bond makes a wedge', b.stereo==='wedge', b);
+  await keys(['ArrowUp']); s = await raw(); b = s.bonds[s.bonds.length-1]; ok('up arrow again clears it', b.stereo===null, b);
+  await move(tp.x+(o.x-tp.x)*0.6, tp.y+(o.y-tp.y)*0.6); await keys(['ArrowDown']); s = await raw(); b = s.bonds[s.bonds.length-1];
+  ok('narrow end follows the pointer', b.stereo==='hash' && b.a===o.id, b);
+  // J skeleton on an atom
+  const bt = s.atoms.slice(0,6).reduce((a,b)=>a.y>b.y?a:b), n1 = s.atoms.length;
+  await move(bt.x,bt.y); await keys([' ','p','y','Enter']); s = await raw();
+  ok('space py attaches pyridine by one bond', s.atoms.length===n1+6 && s.rings.join()==='6,6' && lab(s).includes('N:2') && [...new Set(s.bonds.map(b=>b.len))].join()==='34', [s.atoms.length,s.rings,lab(s)]);
+  const nA = s.atoms.find(a=>a.label==='N'); await undo();
+  await move(bt.x,bt.y); await keys([' ','p','y','Tab','Enter']); s = await raw(); const nB = s.atoms.find(a=>a.label==='N');
+  ok('Tab changes the attachment atom', s.atoms.length===n1+6 && (nA.x!==nB.x || nA.y!==nB.y), [nA,nB]);
+  await move(o.x,o.y); await keys(['Delete']); await move(tp.x,tp.y); await keys([' ','Enter']); s = await raw(); const me = s.atoms[s.atoms.length-1], n2 = s.atoms.length;
+  await move(me.x,me.y); await keys(['i','n','d','o','l','e','Enter']); s = await raw();
+  ok('a name alone turns the atom into a skeleton atom', s.atoms.length===n2+8 && s.rings.slice().sort().join()==='5,6,6,6', [s.atoms.length,s.rings]);
+}
+} catch (e) { res.push('FAIL threw ' + String(e)); }
+res.push('errors ' + JSON.stringify(errs));
+await p.shot({type:"jpeg",maxEdge:960,quality:80});
+return res.join('\n');
