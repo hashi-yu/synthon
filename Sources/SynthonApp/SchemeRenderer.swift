@@ -7,6 +7,7 @@ struct RenderOptions {
     var hoveredMolecule: MoleculeID?
     var showHandles = true
     var labelBackground: NSColor = Theme.paper
+    var suppressedLabels: Set<AtomID> = []
 }
 
 enum SchemeRenderer {
@@ -115,6 +116,7 @@ enum SchemeRenderer {
         highlight: SchemeDiffHighlight
     ) {
         for atom in molecule.atoms {
+            if options.suppressedLabels.contains(atom.id) { continue }
             let point = molecule.worldPosition(of: atom)
             if options.hovered.atomID == atom.id {
                 let halo = NSBezierPath(ovalIn: NSRect(x: point.x - 9, y: point.y - 9, width: 18, height: 18))
