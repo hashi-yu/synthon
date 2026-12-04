@@ -153,11 +153,12 @@ public enum Chemistry {
 
         let reversed = groups.count > 1 && hasNeighbor && neighborDX > 3
         if reversed { groups.reverse() }
+        let parsedFree = parseTyped(shown.joined())?.freeValence ?? freeValence(of: tokens)
         return LabelLayout(
             groups: groups,
             anchor: reversed ? groups.count - 1 : 0,
             reversed: reversed,
-            freeValence: freeValence(of: tokens),
+            freeValence: parsedFree,
             bondOrderSum: orderSum
         )
     }

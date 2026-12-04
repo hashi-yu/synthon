@@ -89,7 +89,7 @@ extension Editor {
                 .compactMap { EditorDocument.atom(state.document, $0) }
             let dx = neighborAtoms.reduce(0.0) { $0 + ($1.localPosition.x - atom.localPosition.x) }
             let layout = Chemistry.groups(
-                tokens: parsed.label,
+                tokens: parsed.label ?? ["C"],
                 orderSum: sum,
                 neighborDX: dx,
                 hasNeighbor: !neighborAtoms.isEmpty
