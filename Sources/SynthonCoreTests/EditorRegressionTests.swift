@@ -1058,6 +1058,52 @@ private final class Sequence {
         }
         editor.zoom = 1
         editor.state = EditorState()
+
+        // S modifier combinations do nothing except Option+Left/Right on a bond.
+        editor.clear()
+        editor.move(250, 240)
+        editor.keys(["1"])
+        editor.click(250, 240)
+        s = editor.snapshot
+        let modAtom = s.atoms[0]
+        let modLabels = s.labels
+        editor.move(modAtom.point.x, modAtom.point.y)
+        editor.keys(["n"], modifiers: [.option])
+        report.verify(
+            "Option+letter does not start typing",
+            !editor.isTyping && editor.snapshot.labels == modLabels,
+            "\(editor.modeName) \(editor.snapshot.labels)"
+        )
+        editor.keys(["n"])
+        report.verify("a typed letter starts typing", editor.isTyping, editor.modeName)
+        editor.keys(["Enter"], modifiers: [.option])
+        report.verify(
+            "Option+Return does not commit typing",
+            editor.isTyping && editor.snapshot.atoms.count == s.atoms.count,
+            "\(editor.modeName)"
+        )
+        editor.keys(["Escape"], modifiers: [.option])
+        report.verify("Option+Escape does not cancel typing", editor.isTyping, editor.modeName)
+        editor.keys(["Escape"])
+        report.verify("Escape cancels typing", !editor.isTyping, editor.modeName)
+        editor.keys(["z"], modifiers: [.control])
+        report.verify(
+            "Control+letter does not start typing",
+            !editor.isTyping && editor.snapshot.labels == modLabels,
+            "\(editor.modeName) \(editor.snapshot.labels)"
+        )
+        let modBond = s.bonds[0]
+        editor.move(
+            (s.atoms[0].point.x + s.atoms[1].point.x) / 2,
+            (s.atoms[0].point.y + s.atoms[1].point.y) / 2
+        )
+        report.verify("the pointer hovers the bond", editor.hoverName == "bond", editor.hoverName)
+        editor.keys(["ArrowUp"], modifiers: [.option])
+        report.verify(
+            "Option+Up does not make a wedge",
+            editor.snapshot.bonds.first { $0.id == modBond.id }?.stereo == BondStereo.none,
+            String(describing: editor.snapshot.bonds.first { $0.id == modBond.id }?.stereo)
+        )
     }
 
     private func edgePoint(_ a: AtomView, _ b: AtomView, _ offset: Double) -> Point2D {

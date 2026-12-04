@@ -292,19 +292,6 @@ public enum Editor {
     // MARK: - Keyboard
 
     static func keyDown(_ key: EditorKey, _ modifiers: EditorModifiers, _ state: inout EditorState, _ zoom: Double) {
-        if key == .escape {
-            if case .pen = state.mode { cancelPen(&state) }
-            if case .grabbing(let grab) = state.mode {
-                state.document = grab.snapshot
-            }
-            if case .tuning(let tune) = state.mode {
-                state.document = tune.snapshot
-            }
-            state.mode = .idle
-            state.hover = hit(state, at: state.pointer, zoom: zoom)
-            return
-        }
-
         if key == .arrowLeft || key == .arrowRight,
            !modifiers.contains(.command), !modifiers.contains(.control) {
             let typingActive: Bool
@@ -326,6 +313,24 @@ public enum Editor {
                     return
                 }
             }
+        }
+
+        // Every other combination does nothing, as in the prototype.
+        if modifiers.contains(.option) || modifiers.contains(.command) || modifiers.contains(.control) {
+            return
+        }
+
+        if key == .escape {
+            if case .pen = state.mode { cancelPen(&state) }
+            if case .grabbing(let grab) = state.mode {
+                state.document = grab.snapshot
+            }
+            if case .tuning(let tune) = state.mode {
+                state.document = tune.snapshot
+            }
+            state.mode = .idle
+            state.hover = hit(state, at: state.pointer, zoom: zoom)
+            return
         }
 
         if key == .returnKey {
