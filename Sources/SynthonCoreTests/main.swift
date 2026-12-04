@@ -1,4 +1,5 @@
 import Foundation
 
-let exitCode = CoreBehaviorChecks().runAll()
-exit(exitCode)
+let coreCode = CoreBehaviorChecks().runAll()
+let regressionCode = EditorRegressionChecks().runAll()
+exit(max(coreCode, regressionCode))

@@ -34,6 +34,21 @@ final class TestReporter {
         if !condition { throw CheckFailure(message()) }
     }
 
+    /// Records one independently named behavior case and keeps going, so a
+    /// ported regression sequence reports every result in a single run.
+    func verify(_ name: String, _ condition: Bool, _ got: @autoclosure () -> String) {
+        checks += 1
+        if condition {
+            passed += 1
+            print("PASS \(name)")
+        } else {
+            failed += 1
+            let value = got()
+            failures.append((name, value))
+            print("FAIL \(name) got \(value)")
+        }
+    }
+
     func equal<T: Equatable>(_ lhs: T, _ rhs: T, _ message: @autoclosure () -> String) throws {
         checks += 1
         if lhs != rhs { throw CheckFailure("\(message()) — expected \(rhs), got \(lhs)") }

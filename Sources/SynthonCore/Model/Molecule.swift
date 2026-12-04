@@ -75,34 +75,31 @@ public struct Molecule: Identifiable, Codable, Hashable, Sendable {
     }
 
     public func hydrogenCount(for atomID: AtomID) -> Int {
-        guard let atom = atom(atomID), let valence = atom.kind.valence else { return 0 }
+        guard let atom = atom(atomID),
+              let head = atom.tokens?.first,
+              let valence = Chemistry.valence[head] else { return 0 }
         return max(0, valence - bondOrderSum(for: atomID))
     }
 
-    public func neighborDirection(for atomID: AtomID) -> HorizontalDirection? {
-        let neighbors = self.neighbors(of: atomID)
-        guard neighbors.count == 1,
-              let current = atom(atomID),
-              let neighbor = atom(neighbors[0]) else { return nil }
-        let delta = neighbor.localPosition.x - current.localPosition.x
-        if abs(delta) < 1e-6 { return HorizontalDirection.none }
-        return delta < 0 ? .left : .right
+    /// The token label as plain text, with implicit hydrogens resolved. Used by
+    /// tests and by callers that need a single string.
+    public func labelText(for atomID: AtomID) -> String {
+        guard let layout = labelLayout(for: atomID) else { return "" }
+        return layout.groups.map { $0.text + $0.sub }.joined()
     }
 
-    public func displayLabel(for atomID: AtomID) -> String {
-        guard let atom = atom(atomID) else { return "" }
-        switch atom.kind {
-        case .group(let group):
-            return group.text
-        case .element(let element):
-            let hasBonds = degree(of: atomID) > 0
-            return element.displayLabel(
-                hydrogenCount: hydrogenCount(for: atomID),
-                neighborDirection: neighborDirection(for: atomID),
-                isExplicit: atom.isExplicitLabel,
-                hasBonds: hasBonds
-            )
-        }
+    /// The label prepared for drawing: groups, subscripts, reversal, and the
+    /// red-overflow check.
+    public func labelLayout(for atomID: AtomID) -> LabelLayout? {
+        guard let atom = atom(atomID) else { return nil }
+        let neighborAtoms = neighbors(of: atomID).compactMap { self.atom($0) }
+        let dx = neighborAtoms.reduce(0.0) { $0 + ($1.localPosition.x - atom.localPosition.x) }
+        return Chemistry.groups(
+            tokens: atom.tokens,
+            orderSum: bondOrderSum(for: atomID),
+            neighborDX: dx,
+            hasNeighbor: !neighborAtoms.isEmpty
+        )
     }
 
     public func chargeLabel(for atomID: AtomID) -> String {
@@ -111,27 +108,12 @@ public struct Molecule: Identifiable, Codable, Hashable, Sendable {
         return magnitude + (charge > 0 ? "+" : "−")
     }
 
-    /// Keeps the heteroatom glyph on the bond axis instead of centring the whole
-    /// multi-character label on the atom. `measure` returns the rendered width of
-    /// a string in the caller's font.
-    public func labelAxisOffset(
-        for atomID: AtomID,
-        measure: (String) -> Double
-    ) -> Double {
-        guard let atom = atom(atomID),
-              case .element(let element) = atom.kind,
-              let direction = neighborDirection(for: atomID) else { return 0 }
-        let label = displayLabel(for: atomID) + chargeLabel(for: atomID)
-        let delta = max(0, (measure(label) - measure(element.symbol)) / 2)
-        switch direction {
-        case .left: return delta
-        case .right: return -delta
-        case .none: return 0
-        }
-    }
-
+    /// The prototype's ring discovery: for each bond, the shortest alternate
+    /// path between its ends, up to eight steps deep, deduplicated by atom set.
+    /// The path is rebuilt backwards from the bond's second atom, so its order
+    /// matches the reference traversal that ring clicks and double-bond phases
+    /// depend on.
     public func rings(maxLength: Int = 16) -> [[AtomID]] {
-        let index = Dictionary(uniqueKeysWithValues: atoms.enumerated().map { ($1.id, $0) })
         var adjacency: [AtomID: [AtomID]] = [:]
         for atom in atoms { adjacency[atom.id] = [] }
         for bond in bonds {
@@ -142,33 +124,38 @@ public struct Molecule: Identifiable, Codable, Hashable, Sendable {
         var found: [[AtomID]] = []
         var seen = Set<Set<AtomID>>()
 
-        for start in atoms {
-            guard let startIndex = index[start.id] else { continue }
-            var path: [AtomID] = [start.id]
-            var visited: Set<AtomID> = [start.id]
-
-            func walk(_ current: AtomID) {
-                for next in adjacency[current] ?? [] {
-                    if next == start.id {
-                        if path.count >= 3, path.count <= maxLength {
-                            let key = Set(path)
-                            if seen.insert(key).inserted { found.append(path) }
+        for bond in bonds {
+            var previous: [AtomID: AtomID] = [:]
+            var queue: [AtomID] = [bond.a]
+            var reached = false
+            for _ in 0..<8 {
+                if queue.isEmpty || reached { break }
+                var next: [AtomID] = []
+                search: for current in queue {
+                    for neighbour in adjacency[current] ?? [] {
+                        if current == bond.a && neighbour == bond.b { continue }
+                        if neighbour == bond.a || previous[neighbour] != nil { continue }
+                        previous[neighbour] = current
+                        if neighbour == bond.b {
+                            reached = true
+                            break search
                         }
-                        continue
+                        next.append(neighbour)
                     }
-                    guard let nextIndex = index[next],
-                          nextIndex > startIndex,
-                          !visited.contains(next),
-                          path.count < maxLength else { continue }
-                    visited.insert(next)
-                    path.append(next)
-                    walk(next)
-                    path.removeLast()
-                    visited.remove(next)
                 }
+                queue = next
             }
+            guard reached else { continue }
 
-            walk(start.id)
+            var path: [AtomID] = []
+            var cursor: AtomID? = bond.b
+            while let id = cursor {
+                path.append(id)
+                if id == bond.a { break }
+                cursor = previous[id]
+            }
+            guard path.count >= 3, path.count <= maxLength else { continue }
+            if seen.insert(Set(path)).inserted { found.append(path) }
         }
         return found
     }
@@ -184,7 +171,7 @@ public struct Molecule: Identifiable, Codable, Hashable, Sendable {
     }
 
     public func ring(containing bondID: BondID) -> [AtomID]? {
-        rings().sorted { $0.count < $1.count }.first { ring in
+        rings().first { ring in
             zip(ring, ring.dropFirst() + [ring[0]]).contains { pair in
                 bond(between: pair.0, and: pair.1)?.id == bondID
             }
@@ -219,12 +206,5 @@ public struct Molecule: Identifiable, Codable, Hashable, Sendable {
 
     public func atomNear(_ point: Point2D, within radius: Double) -> Atom? {
         atoms.first { worldPosition(of: $0).distance(to: point) <= radius }
-    }
-
-    public func bondNear(_ point: Point2D, within radius: Double) -> Bond? {
-        bonds.first { bond in
-            guard let a = worldPosition(of: bond.a), let b = worldPosition(of: bond.b) else { return false }
-            return Point2D.pointToSegmentDistance(point, a, b) <= radius
-        }
     }
 }
