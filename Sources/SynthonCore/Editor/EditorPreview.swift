@@ -352,11 +352,10 @@ extension Editor {
     }
 
     static func commitTyping(_ state: inout EditorState, _ zoom: Double) {
-        guard case .typing = state.mode, let preview = typedPreview(state, zoom) else {
-            state.mode = .idle
-            return
-        }
+        guard case .typing = state.mode else { return }
+        let preview = typedPreview(state, zoom)
         state.mode = .idle
+        guard let preview else { return }
 
         switch preview {
         case .sprout(let atom, let points, _, let label, _, let room):

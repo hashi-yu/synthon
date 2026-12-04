@@ -822,6 +822,95 @@ private final class Sequence {
             s.rings.count == 2 && s.ringSizes == [3, 5],
             "\(s.rings)"
         )
+
+        // O Return only commits typed input, as in the prototype.
+        editor.clear()
+        editor.move(400, 300)
+        editor.down(400, 300)
+        editor.move(429, 317)
+        s = editor.snapshot
+        report.verify(
+            "a pen drag is provisional before Return",
+            s.atoms.count == 2 && editor.isPenDragging,
+            "\(s.atoms.count) \(editor.modeName)"
+        )
+        editor.keys(["Enter"])
+        s = editor.snapshot
+        report.verify(
+            "Return leaves a pen drag active",
+            editor.isPenDragging && s.atoms.count == 2,
+            "\(s.atoms.count) \(editor.modeName)"
+        )
+        editor.keys(["Escape"])
+        s = editor.snapshot
+        report.verify(
+            "Escape after Return cancels the pen",
+            s.atoms.isEmpty && !editor.isPenActive,
+            "\(s.atoms.count) \(editor.modeName)"
+        )
+
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["1"])
+        editor.click(200, 200)
+        s = editor.snapshot
+        let grabAtom = s.atoms[0]
+        editor.move(grabAtom.point.x, grabAtom.point.y)
+        editor.down(grabAtom.point.x, grabAtom.point.y, modifiers: [.option])
+        editor.move(grabAtom.point.x + 40, grabAtom.point.y + 10, modifiers: [.option])
+        report.verify(
+            "a grab is active before Return",
+            editor.modeName == "grabbing",
+            editor.modeName
+        )
+        editor.keys(["Enter"])
+        report.verify(
+            "Return does not commit a grab",
+            editor.modeName == "grabbing",
+            editor.modeName
+        )
+        editor.keys(["Escape"])
+        s = editor.snapshot
+        report.verify(
+            "Escape after Return restores the grabbed molecule",
+            s.atoms.count == 2 && s.atoms[0].point.distance(to: grabAtom.point) < 1e-9,
+            "\(s.atoms.count) atoms"
+        )
+
+        editor.clear()
+        editor.move(200, 300)
+        editor.down(200, 300)
+        editor.move(200 + 36 * 4.4, 302)
+        editor.up(200 + 36 * 4.4, 302)
+        s = editor.snapshot
+        let tuneAtoms = s.atoms
+        let tuneGrab = Point2D(
+            x: tuneAtoms[0].point.x + (tuneAtoms[1].point.x - tuneAtoms[0].point.x) * 0.6,
+            y: tuneAtoms[0].point.y + (tuneAtoms[1].point.y - tuneAtoms[0].point.y) * 0.6
+        )
+        editor.move(tuneGrab.x, tuneGrab.y)
+        editor.down(tuneGrab.x, tuneGrab.y)
+        editor.move(tuneGrab.x + 10, tuneGrab.y + 16)
+        report.verify(
+            "Return leaves a bond adjustment active",
+            editor.modeName == "tuning",
+            editor.modeName
+        )
+        editor.keys(["Enter"])
+        report.verify(
+            "Return does not commit a bond adjustment",
+            editor.modeName == "tuning",
+            editor.modeName
+        )
+        editor.keys(["Escape"])
+        s = editor.snapshot
+        report.verify(
+            "Escape after Return restores the adjusted bond",
+            zip(s.atoms, tuneAtoms).allSatisfy {
+                $0.point.distance(to: $1.point) < 1e-9
+            },
+            "\(s.atoms.map(\.point))"
+        )
     }
 
     private func edgePoint(_ a: AtomView, _ b: AtomView, _ offset: Double) -> Point2D {
@@ -916,6 +1005,16 @@ private final class EditorDriver {
 
     var isPenLatched: Bool {
         if case .pen(let pen) = state.mode { return pen.phase == .latch }
+        return false
+    }
+
+    var isPenActive: Bool {
+        if case .pen = state.mode { return true }
+        return false
+    }
+
+    var isPenDragging: Bool {
+        if case .pen(let pen) = state.mode { return pen.phase == .drag }
         return false
     }
 
