@@ -44,6 +44,10 @@ Command Line Tools on macOS do not ship XCTest, so the behavioral suite is an ex
 - Atom, a skeleton name then `Return`: make the atom one of the skeleton's atoms. `Tab` changes which one.
 - Bond, click: cycle single, double, triple.
 - Bond, `↑` `↓`: wedge or hash. The narrow end is the end nearer the pointer.
+- Bond, drag: adjust it. The end nearer the pointer follows it, so both the angle and the length change. Everything beyond turns with the bond.
+- Bond, `Shift`-drag: the same, but everything beyond keeps its own direction and only shifts.
+- Bond, `←` `→`: turn the bond by 1°. With `Option`, keep the direction beyond.
+- Bond, `Shift`+`←` `→`: change the bond length by 1 pt.
 - Inside a ring, click: add or remove the alternating double bonds.
 - Atom or bond, `Delete` with nothing typed: erase it.
 - Molecule, `Option`-drag: duplicate it. `Command`-drag: move it.
