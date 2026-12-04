@@ -1,0 +1,901 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  #app { display: flex; flex-direction: column; gap: 8px; }
+  #bar { display: flex; align-items: center; gap: 8px; height: 28px; }
+  #hint { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted-foreground, #64748b); font-size: 13px; }
+  #bar button {
+    flex: none; white-space: nowrap; font: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer;
+    color: var(--secondary-foreground, #0f172a); background: var(--secondary, #e2e8f0);
+    border: 1px solid var(--border, #cbd5e1); border-radius: var(--radius, 6px);
+  }
+  #cv {
+    display: block; width: 100%; height: 460px; outline: none; cursor: crosshair;
+    background: var(--card, #f8fafc); border: 1px solid var(--border, #cbd5e1);
+    border-radius: var(--radius, 8px); touch-action: none;
+  }
+</style>
+<div id="app">
+  <div id="bar">
+    <span id="hint"></span>
+    <button id="undo">戻す ⌘Z</button>
+    <button id="clear">クリア</button>
+  </div>
+  <canvas id="cv" tabindex="0"></canvas>
+</div>
+<script>
+(() => {
+  const L = 34, ATOM_R = 11, BOND_R = 6, TAU = Math.PI * 2;
+  const rad = d => d * Math.PI / 180;
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const angDiff = (a, b) => { const d = Math.abs(a - b) % TAU; return d > Math.PI ? TAU - d : d; };
+  const last = arr => arr[arr.length - 1];
+
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const hintEl = document.getElementById('hint');
+  let W = 0, H = 460;
+
+  let doc = { atoms: [], bonds: [], nid: 1 };
+  let version = 0;
+  const history = [];
+  let ringN = 6, ringArom = true;
+  let hover = { kind: 'none' };
+  let pointer = { x: -999, y: -999 };
+  let pen = null, press = null, typing = null, hot = null, word = null;
+  let grab = null;
+
+  // ---------- model ----------
+  const A = id => doc.atoms.find(a => a.id === id);
+  const bondBetween = (a, b) => doc.bonds.find(x => (x.a === a && x.b === b) || (x.a === b && x.b === a));
+  const bondsOf = id => doc.bonds.filter(b => b.a === id || b.b === id);
+  const neighbors = id => bondsOf(id).map(b => A(b.a === id ? b.b : b.a));
+  const orderSum = id => bondsOf(id).reduce((s, b) => s + b.order, 0);
+  const addAtom = (x, y) => { const a = { id: doc.nid++, x, y, label: null }; doc.atoms.push(a); version++; return a; };
+  const addBond = (a, b) => { const x = { id: doc.nid++, a, b, order: 1 }; doc.bonds.push(x); version++; return x; };
+  const removeBond = id => { doc.bonds = doc.bonds.filter(b => b.id !== id); version++; };
+  const removeAtom = id => {
+    doc.bonds = doc.bonds.filter(b => b.a !== id && b.b !== id);
+    doc.atoms = doc.atoms.filter(a => a.id !== id); version++;
+  };
+  const prune = () => {
+    doc.atoms = doc.atoms.filter(a => a.label || bondsOf(a.id).length > 0); version++;
+  };
+  const snapshot = () => JSON.stringify(doc);
+  const restore = s => { doc = JSON.parse(s); version++; };
+  const pushUndo = () => history.push(snapshot());
+  const undo = () => {
+    if (pen) { penCancel(); return; }
+    if (history.length) { restore(history.pop()); hot = null; typing = null; }
+  };
+
+  let ringCache = { v: -1, rings: [], byBond: new Map() };
+  function rings() {
+    if (ringCache.v === version) return ringCache;
+    const adj = new Map(doc.atoms.map(a => [a.id, []]));
+    doc.bonds.forEach(b => { adj.get(b.a).push(b.b); adj.get(b.b).push(b.a); });
+    const seen = new Set(), out = [];
+    for (const b of doc.bonds) {
+      const prev = new Map([[b.a, null]]);
+      let q = [b.a], found = false;
+      for (let depth = 0; depth < 8 && q.length && !found; depth++) {
+        const nq = [];
+        outer: for (const u of q) for (const v of adj.get(u)) {
+          if (u === b.a && v === b.b) continue;
+          if (prev.has(v)) continue;
+          prev.set(v, u);
+          if (v === b.b) { found = true; break outer; }
+          nq.push(v);
+        }
+        q = nq;
+      }
+      if (!found) continue;
+      const path = [];
+      for (let c = b.b; c != null; c = prev.get(c)) path.push(c);
+      const key = [...path].sort((x, y) => x - y).join(',');
+      if (seen.has(key)) continue;
+      seen.add(key); out.push(path);
+    }
+    const byBond = new Map();
+    for (const r of out) {
+      const pts = r.map(A);
+      const c = { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
+      r.center = c;
+      r.forEach((id, i) => {
+        const b = bondBetween(id, r[(i + 1) % r.length]);
+        if (b && !byBond.has(b.id)) byBond.set(b.id, c);
+      });
+    }
+    ringCache = { v: version, rings: out, byBond };
+    return ringCache;
+  }
+
+  // ---------- labels ----------
+  const TOKENS = ['TBDPS', 'Bpin', 'TIPS', 'Fmoc', 'TBS', 'TMS', 'TES', 'Boc', 'Cbz', 'iPr', 'tBu', 'nBu',
+    'Ph', 'Bn', 'Bz', 'Ac', 'Me', 'Et', 'Pr', 'Bu', 'Ts', 'Ms', 'Tf', 'Cl', 'Br', 'Si', 'Li',
+    'B', 'C', 'N', 'O', 'F', 'P', 'S', 'I', 'H'];
+  function tokenize(text) {
+    const out = []; let i = 0; const s = text.toLowerCase();
+    while (i < s.length) {
+      if (/[0-9]/.test(s[i])) { out.push(s[i]); i++; continue; }
+      const t = TOKENS.find(t => s.startsWith(t.toLowerCase(), i));
+      if (t) { out.push(t); i += t.length; } else { out.push(s[i].toUpperCase()); i++; }
+    }
+    return out;
+  }
+  const VALENCE = { N: 3, O: 2, S: 2 };
+  const FREE = { C: 4, N: 3, O: 2, S: 2, B: 3, P: 3, Si: 4 };
+  // What the typed word is, and how many bonds it can take.
+  function parseTyped(text) {
+    const tokens = tokenize(text);
+    if (!tokens.length) return null;
+    const head = tokens[0], rest = tokens.slice(1);
+    const bare = FREE[head] != null && (rest.length === 0 || (rest[0] === 'H' && rest.slice(1).every(t => /[0-9]/.test(t))));
+    if (!bare) return { label: tokens, free: 1 };
+    const h = rest.length === 0 ? 0 : rest.length === 1 ? 1 : +rest.slice(1).join('');
+    const label = head === 'C' ? (rest.length ? tokens : null) : (VALENCE[head] != null ? [head] : tokens);
+    return { label, free: Math.max(0, FREE[head] - h) };
+  }
+  function groupsOf(tokens, sum, dx, hasNb) {
+    if (!tokens || !tokens.length) return null;
+    let shown = tokens;
+    if (tokens.length === 1 && VALENCE[tokens[0]] != null) {
+      const h = Math.max(0, VALENCE[tokens[0]] - sum);
+      shown = h === 0 ? tokens : h === 1 ? [tokens[0], 'H'] : [tokens[0], 'H', String(h)];
+    }
+    const groups = [];
+    for (const t of shown) {
+      if (/[0-9]/.test(t) && groups.length) last(groups).sub += t; else groups.push({ t, sub: '' });
+    }
+    const reversed = groups.length > 1 && hasNb && dx > 3;
+    if (reversed) groups.reverse();
+    return { groups, anchor: reversed ? groups.length - 1 : 0 };
+  }
+  let preview = null;
+  function effLabel(atom) {
+    if (preview && preview.mode === 'replace' && preview.atom.id === atom.id) return preview.label || ['C'];
+    return atom.label;
+  }
+  function labelGroups(atom) {
+    const nb = neighbors(atom.id);
+    return groupsOf(effLabel(atom), orderSum(atom.id), nb.reduce((s, n) => s + (n.x - atom.x), 0), nb.length > 0);
+  }
+  function idealDirs(atom) {
+    const e = neighbors(atom.id).map(n => Math.atan2(n.y - atom.y, n.x - atom.x));
+    if (e.length === 0) return { e, ideal: [] };
+    if (e.length === 1) return { e, ideal: [e[0] + rad(120), e[0] - rad(120)] };
+    if (e.length === 3) {
+      let best = null;
+      e.forEach((sub, i) => {
+        const [j, k] = e.filter((_, n) => n !== i), inner = angDiff(j, k);
+        let out = Math.atan2(Math.sin(j) + Math.sin(k), Math.cos(j) + Math.cos(k)) + Math.PI;
+        const m = 2 * out - sub;
+        if (angDiff(m, sub) < rad(40) || e.some(x => angDiff(x, m) < rad(50))) return;
+        const score = Math.abs(inner - rad(120));
+        if (!best || score < best.score) best = { score, m };
+      });
+      if (best) return { e, ideal: [best.m] };
+    }
+    const s = [...e].sort((x, y) => x - y);
+    let gap = 0, mid = 0;
+    s.forEach((a, i) => {
+      const g = i + 1 < s.length ? s[i + 1] - a : s[0] + TAU - a;
+      if (g > gap) { gap = g; mid = a + g / 2; }
+    });
+    return { e, ideal: [mid] };
+  }
+  // Where a new bond from this atom may point: the ideal direction first,
+  // then the other open directions, nearest to the ideal first.
+  function sproutCandidates(atom) {
+    const { e, ideal } = idealDirs(atom);
+    const at = a => ({ x: atom.x + L * Math.cos(a), y: atom.y + L * Math.sin(a), ang: a });
+    const near = new Set(neighbors(atom.id).map(n => n.id));
+    const open = q => Math.min(...doc.atoms.filter(o => o.id !== atom.id).map(o => dist(o, q)), 999);
+    const room = q => Math.min(...doc.atoms.filter(o => o.id !== atom.id && !near.has(o.id)).map(o => dist(o, q)), 999);
+    let first = ideal.map(at).sort((p, q) => room(q) - room(p));
+    if (!first.length) first = [at(rad(-30))];
+    const rest = [];
+    for (let k = 0; k < 12; k++) {
+      const a = rad(30 * k);
+      if (e.every(x => angDiff(x, a) >= rad(50)) && first.every(x => angDiff(x.ang, a) >= rad(16)) && (e.length < 2 || angDiff(first[0].ang, a) <= rad(100))) rest.push(at(a));
+    }
+    rest.sort((p, q) => angDiff(p.ang, first[0].ang) - angDiff(q.ang, first[0].ang));
+    return [...first, ...rest].filter(q => open(q) > 7);
+  }
+  // A typed chain: one segment per bond symbol. Each segment keeps its own
+  // turn, which the arrow keys change.
+  function chainFrom(atom, segs) {
+    const norm = a => ((a % TAU) + TAU) % TAU, pts = [];
+    let cur = atom, prevAng = null, alts = [];
+    segs.forEach((seg, k) => {
+      let opts, def;
+      if (k === 0) {
+        const c = sproutCandidates(atom);
+        if (!c.length) c.push({ x: atom.x + L, y: atom.y, ang: 0 });
+        opts = c.map(q => norm(q.ang)).sort((p, q) => p - q);
+        def = opts.indexOf(norm(c[0].ang));
+      } else {
+        opts = [prevAng - rad(60), prevAng, prevAng + rad(60)];
+        const room = a => {
+          const q = { x: cur.x + L * Math.cos(a), y: cur.y + L * Math.sin(a) };
+          return Math.min(...doc.atoms.map(o => dist(o, q)), ...pts.slice(0, -1).map(o => dist(o, q)), 999);
+        };
+        def = seg.order === 3 || segs[k - 1].order === 3 ? 1 : room(opts[0]) >= room(opts[2]) ? 0 : 2;
+      }
+      const n = opts.length, ang = opts[(((def + seg.turn) % n) + n) % n];
+      alts = opts.filter(a => a !== ang).map(a => ({ x: cur.x + L * Math.cos(a), y: cur.y + L * Math.sin(a) }));
+      cur = { x: cur.x + L * Math.cos(ang), y: cur.y + L * Math.sin(ang), order: seg.order };
+      pts.push(cur); prevAng = ang;
+    });
+    return { pts, alts };
+  }
+  // Typing on an atom replaces it when the typed thing can carry the atom's
+  // bonds, and otherwise grows from it as a substituent.
+  function typedPreview() {
+    if (!typing) return null;
+    const atom = A(typing.id), parsed = parseTyped(typing.text) || (typing.segs.length ? { label: null, free: 4 } : null);
+    if (!atom || !parsed) return null;
+    const fits = parsed.free >= orderSum(atom.id);
+    if (!typing.segs.length) return { mode: 'replace', atom, label: parsed.label, bad: !fits };
+    const { pts, alts } = chainFrom(atom, typing.segs.length ? typing.segs : [{ order: 1, turn: 0 }]);
+    return { mode: 'sprout', atom, label: parsed.label, pts, alts };
+  }
+
+  // ---------- named skeletons ----------
+  function buildCore(spec) {
+    const saved = doc, keep = [ringN, ringArom];
+    doc = { atoms: [], bonds: [], nid: 1 };
+    const ring = (n, arom) => { ringN = n; ringArom = !!arom; return realizePlan(freePlan({ x: 0, y: 0 })); };
+    const fuse = (a, b, n, arom) => {
+      ringN = n; ringArom = !!arom;
+      const c = { x: doc.atoms.reduce((s, p) => s + p.x, 0) / doc.atoms.length, y: doc.atoms.reduce((s, p) => s + p.y, 0) / doc.atoms.length };
+      const m = { x: (A(a).x + A(b).x) / 2, y: (A(a).y + A(b).y) / 2 };
+      return realizePlan(fusedPlan(bondBetween(a, b), { x: 2 * m.x - c.x, y: 2 * m.y - c.y }));
+    };
+    const set = (id, el) => { A(id).label = [el]; };
+    const dbl = (a, b) => { bondBetween(a, b).order = 2; };
+    const flip = () => doc.atoms.forEach(a => { a.y = -a.y; });
+    spec({ ring, fuse, set, dbl, flip });
+    const out = doc;
+    doc = saved; [ringN, ringArom] = keep; version++;
+    const cx = out.atoms.reduce((s, p) => s + p.x, 0) / out.atoms.length, cy = out.atoms.reduce((s, p) => s + p.y, 0) / out.atoms.length;
+    out.atoms.forEach(a => { a.x -= cx; a.y -= cy; });
+    return out;
+  }
+  const five = el => k => { const r = k.ring(5); k.set(r[0], el); k.dbl(r[1], r[2]); k.dbl(r[3], r[4]); k.flip(); };
+  const CORE_SPECS = {
+    benzene: k => k.ring(6, true),
+    pyridine: k => { const r = k.ring(6); k.set(r[3], 'N'); k.dbl(r[0], r[1]); k.dbl(r[2], r[3]); k.dbl(r[4], r[5]); },
+    pyrrole: five('N'), furan: five('O'), thiophene: five('S'),
+    imidazole: k => { const r = k.ring(5); k.set(r[0], 'N'); k.set(r[2], 'N'); k.dbl(r[1], r[2]); k.dbl(r[3], r[4]); k.flip(); },
+    naphthalene: k => { const r = k.ring(6, true); k.fuse(r[1], r[2], 6, true); },
+    indole: k => { const r = k.ring(6, true), f = k.fuse(r[1], r[2], 5); k.set(f[2], 'N'); k.dbl(f[3], f[4]); },
+    quinoline: k => { const r = k.ring(6, true), f = k.fuse(r[1], r[2], 6); k.set(f[2], 'N'); k.dbl(f[2], f[3]); k.dbl(f[4], f[5]); },
+  };
+  const ALIAS = { py: 'pyridine', naph: 'naphthalene', bz: 'benzene' };
+  const coreCache = {};
+  function coreFor(text) {
+    const name = ALIAS[text] || text;
+    if (!CORE_SPECS[name]) return null;
+    return coreCache[name] || (coreCache[name] = buildCore(CORE_SPECS[name]));
+  }
+  const coreNames = [...Object.keys(CORE_SPECS), ...Object.keys(ALIAS)];
+  function placeCore(core, p) {
+    pushUndo();
+    const map = new Map();
+    core.atoms.forEach(a => { const n = addAtom(a.x + p.x, a.y + p.y); n.label = a.label; map.set(a.id, n.id); });
+    core.bonds.forEach(b => { addBond(map.get(b.a), map.get(b.b)).order = b.order; });
+  }
+
+  // ---------- geometry / hit testing ----------
+  function segDist(p, a, b) {
+    const vx = b.x - a.x, vy = b.y - a.y, l2 = vx * vx + vy * vy || 1;
+    const t = ((p.x - a.x) * vx + (p.y - a.y) * vy) / l2, tc = Math.max(0, Math.min(1, t));
+    return { d: Math.hypot(p.x - (a.x + vx * tc), p.y - (a.y + vy * tc)), t };
+  }
+  function nearestAtom(p, r, filter) {
+    let best = null, bd = r;
+    for (const a of doc.atoms) {
+      if (filter && !filter(a)) continue;
+      const d = dist(p, a);
+      if (d <= bd) { bd = d; best = a; }
+    }
+    return best;
+  }
+  function nearestBond(p, r, interiorOnly) {
+    let best = null, bd = r;
+    for (const b of doc.bonds) {
+      const s = segDist(p, A(b.a), A(b.b));
+      if (interiorOnly && (s.t < 0.02 || s.t > 0.98)) continue;
+      if (s.d <= bd) { bd = s.d; best = b; }
+    }
+    return best ? { bond: best, d: bd } : null;
+  }
+  function inPoly(p, pts) {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const a = pts[i], b = pts[j];
+      if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return inside;
+  }
+  function ringAt(p) {
+    let best = null;
+    for (const r of rings().rings) if (inPoly(p, r.map(A)) && (!best || r.length < best.length)) best = r;
+    return best;
+  }
+
+  // Ring plans: every vertex is either an existing atom (id) or a new position.
+  function planFromVerts(verts) {
+    const out = [];
+    for (const v of verts) {
+      const hit = nearestAtom(v, 7);
+      if (hit) { out.push({ x: hit.x, y: hit.y, id: hit.id }); continue; }
+      if (nearestAtom(v, L * 0.6)) return null;
+      out.push({ x: v.x, y: v.y, id: null });
+    }
+    const complete = out.every((v, i) => {
+      const w = out[(i + 1) % out.length];
+      return v.id != null && w.id != null && bondBetween(v.id, w.id);
+    });
+    if (complete) return null;
+    return { verts: out, arom: ringArom && ringN === 6 };
+  }
+  function polygon(center, start, step, n) {
+    const R = dist(center, start), a0 = Math.atan2(start.y - center.y, start.x - center.x);
+    return Array.from({ length: n }, (_, k) => ({ x: center.x + R * Math.cos(a0 + k * step), y: center.y + R * Math.sin(a0 + k * step) }));
+  }
+  function fusedPlan(bond, p) {
+    const a = A(bond.a), b = A(bond.b), n = ringN;
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, len = dist(a, b);
+    let nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len;
+    if ((p.x - mx) * nx + (p.y - my) * ny < 0) { nx = -nx; ny = -ny; }
+    const ap = len / (2 * Math.tan(Math.PI / n));
+    const c = { x: mx + nx * ap, y: my + ny * ap };
+    let step = Math.atan2(b.y - c.y, b.x - c.x) - Math.atan2(a.y - c.y, a.x - c.x);
+    while (step > Math.PI) step -= TAU;
+    while (step < -Math.PI) step += TAU;
+    return planFromVerts(polygon(c, a, Math.sign(step) * TAU / n, n));
+  }
+  function vertexPlan(t, nb) {
+    const n = ringN, R = L / (2 * Math.sin(Math.PI / n)), d = dist(t, nb);
+    const c = { x: t.x + (t.x - nb.x) / d * R, y: t.y + (t.y - nb.y) / d * R };
+    return planFromVerts(polygon(c, t, TAU / n, n));
+  }
+  function freePlan(p) {
+    const n = ringN, R = L / (2 * Math.sin(Math.PI / n));
+    return planFromVerts(polygon(p, { x: p.x, y: p.y - R }, TAU / n, n));
+  }
+
+  function hit(p) {
+    const atom = nearestAtom(p, ATOM_R);
+    if (atom) return { kind: 'atom', atom };
+    const nbd = nearestBond(p, BOND_R, false);
+    if (nbd) return { kind: 'bond', bond: nbd.bond };
+    const ring = ringAt(p);
+    if (ring) return { kind: 'ring', ring };
+    const t = nearestAtom(p, 62), side = nearestBond(p, 46, true);
+    if (t) {
+      const nb = neighbors(t.id);
+      const beyond = nb.length === 1 && (p.x - t.x) * (t.x - nb[0].x) + (p.y - t.y) * (t.y - nb[0].y) > 0;
+      if (beyond && (!side || dist(p, t) < side.d)) {
+        const plan = vertexPlan(t, nb[0]);
+        if (plan) return { kind: 'stamp', plan, how: 'vertex' };
+      }
+    }
+    if (side) {
+      const plan = fusedPlan(side.bond, p);
+      if (plan) return { kind: 'stamp', plan, how: 'fused' };
+    }
+    if (!nearestAtom(p, 52)) {
+      const plan = freePlan(p);
+      if (plan) return { kind: 'stamp', plan, how: 'free' };
+    }
+    return { kind: 'none' };
+  }
+
+  // ---------- edits ----------
+  function aromatize(ids, toggle) {
+    const n = ids.length, rb = ids.map((id, i) => bondBetween(id, ids[(i + 1) % n]));
+    if (rb.some(b => !b)) return;
+    const canDouble = id => {
+      const a = A(id);
+      if (bondsOf(id).some(b => b.order > 1)) return false;
+      if (!a.label || (a.label.length === 1 && a.label[0] === 'C')) return orderSum(id) <= 3;
+      if (a.label.length === 1 && a.label[0] === 'N') return orderSum(id) <= 2;
+      return false;
+    };
+    let best = [];
+    for (let o = 0; o < n; o++) {
+      const busy = new Set(), picks = [];
+      for (let k = 0; k < n; k++) {
+        const b = rb[(o + k) % n];
+        if (b.order !== 1 || busy.has(b.a) || busy.has(b.b) || !canDouble(b.a) || !canDouble(b.b)) continue;
+        picks.push(b); busy.add(b.a); busy.add(b.b);
+      }
+      if (picks.length > best.length) best = picks;
+    }
+    if (best.length) best.forEach(b => { b.order = 2; });
+    else if (toggle) rb.forEach(b => { if (b.order === 2) b.order = 1; });
+    version++;
+  }
+  function realizePlan(plan) {
+    const ids = plan.verts.map(v => v.id != null ? v.id : addAtom(v.x, v.y).id);
+    ids.forEach((id, i) => { const j = ids[(i + 1) % ids.length]; if (!bondBetween(id, j)) addBond(id, j); });
+    if (plan.arom) aromatize(ids, false);
+    return ids;
+  }
+  function applyPlan(plan) { pushUndo(); realizePlan(plan); }
+  function component(seed) {
+    const ids = new Set([seed]), queue = [seed];
+    while (queue.length) for (const n of neighbors(queue.pop())) if (!ids.has(n.id)) { ids.add(n.id); queue.push(n.id); }
+    return ids;
+  }
+  function grabMove(p) {
+    if (!grab.moved && dist(p, grab.start) <= 3) return;
+    if (!grab.moved && grab.copy) {
+      const map = new Map();
+      [...grab.ids].forEach(id => { const a = A(id), n = addAtom(a.x, a.y); n.label = a.label; map.set(id, n.id); });
+      doc.bonds.filter(b => grab.ids.has(b.a) && grab.ids.has(b.b)).forEach(b => { addBond(map.get(b.a), map.get(b.b)).order = b.order; });
+      grab.ids = new Set(map.values());
+    }
+    grab.moved = true;
+    grab.ids.forEach(id => { const a = A(id); a.x += p.x - grab.last.x; a.y += p.y - grab.last.y; });
+    grab.last = p; version++;
+  }
+  function commitTyping() {
+    if (!typing) return;
+    const pv = typedPreview();
+    typing = null; preview = null;
+    if (!pv) return;
+    if (pv.mode === 'sprout') {
+      pushUndo();
+      let from = pv.atom.id;
+      pv.pts.forEach((q, i) => {
+        const n = addAtom(q.x, q.y); addBond(from, n.id).order = q.order; from = n.id;
+        if (i === pv.pts.length - 1) n.label = pv.label;
+      });
+      hot = null; return;
+    }
+    if (JSON.stringify(pv.label) === JSON.stringify(pv.atom.label)) return;
+    pushUndo(); A(pv.atom.id).label = pv.label; version++;
+  }
+
+  // ---------- the rail pen ----------
+  // Bonds are laid one at a time. From the tip there are only a few legal
+  // next positions; the pen takes a step when the pointer is clearly nearer
+  // to one of them than to the tip, and steps back when it returns.
+  function candidates(tip, prev) {
+    const nb = neighbors(tip.id), dirs = [];
+    if (pen.created.has(tip.id) && nb.length === 1 && prev) {
+      const d = Math.atan2(tip.y - prev.y, tip.x - prev.x);
+      dirs.push({ ang: d + rad(60), bonus: 0 }, { ang: d - rad(60), bonus: 0 });
+    } else if (nb.length === 0) {
+      for (let k = 0; k < 6; k++) dirs.push({ ang: rad(30 + 60 * k), bonus: 0 });
+    } else {
+      const { e, ideal } = idealDirs(tip);
+      ideal.forEach(a => dirs.push({ ang: a, bonus: 6 }));
+      for (let k = 0; k < 12; k++) {
+        const a = rad(30 * k);
+        if (e.every(x => angDiff(x, a) >= rad(50)) && ideal.every(x => angDiff(x, a) >= rad(16))) dirs.push({ ang: a, bonus: 0 });
+      }
+    }
+    const out = [];
+    for (const d of dirs) {
+      const q = { x: tip.x + L * Math.cos(d.ang), y: tip.y + L * Math.sin(d.ang) };
+      const y = nearestAtom(q, 7, a => a.id !== tip.id);
+      if (y && prev && y.id === prev.id) continue;
+      out.push(y ? { x: y.x, y: y.y, atom: y, bonus: d.bonus } : { x: q.x, y: q.y, atom: null, bonus: d.bonus });
+    }
+    return out;
+  }
+  function penStart(atomId, startCreated, p) {
+    typing = null; hot = null;
+    pen = { mode: 'drag', snap: startCreated ? startCreated : snapshot(), nodes: [atomId], steps: [], created: new Set(), down: { x: p.x, y: p.y }, moved: 0 };
+    if (startCreated) pen.created.add(atomId);
+  }
+  function penStep(c) {
+    const tipId = last(pen.nodes), rec = { atom: null, bond: null };
+    let target;
+    if (c.atom) target = c.atom.id;
+    else { target = addAtom(c.x, c.y).id; rec.atom = target; pen.created.add(target); }
+    if (!bondBetween(tipId, target)) rec.bond = addBond(tipId, target).id;
+    pen.steps.push(rec); pen.nodes.push(target);
+  }
+  function penPop() {
+    const rec = pen.steps.pop();
+    if (rec.bond) removeBond(rec.bond);
+    if (rec.atom) { removeAtom(rec.atom); pen.created.delete(rec.atom); }
+    pen.nodes.pop();
+  }
+  function penBest(p, tip, prev) {
+    let best = null, score = Infinity;
+    for (const c of candidates(tip, prev)) { const s = dist(p, c) - c.bonus; if (s < score) { score = s; best = c; } }
+    return { best, score };
+  }
+  function penUpdate(p) {
+    for (let i = 0; i < 80; i++) {
+      const n = pen.nodes, tip = A(last(n)), prev = n.length > 1 ? A(n[n.length - 2]) : null;
+      if (prev && dist(p, prev) + 6 < dist(p, tip)) { penPop(); continue; }
+      const x = nearestAtom(p, 10, a => a.id !== tip.id && (!prev || a.id !== prev.id));
+      if (x && (bondBetween(tip.id, x.id) || dist(tip, x) <= 1.75 * L)) { penStep({ atom: x }); continue; }
+      const { best, score } = penBest(p, tip, prev);
+      if (best && score + 4 < dist(p, tip)) { penStep(best); continue; }
+      break;
+    }
+  }
+  const penNewBonds = () => pen.steps.filter(s => s.bond).length;
+  function penCommit() {
+    if (penNewBonds() === 0) { penCancel(); return; }
+    history.push(pen.snap); hot = last(pen.nodes); pen = null;
+  }
+  function penCancel() { restore(pen.snap); pen = null; }
+
+  // ---------- input ----------
+  const pos = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('pointerenter', () => cv.focus({ preventScroll: true }));
+  cv.addEventListener('pointerleave', () => { if (!pen && !grab) { hover = { kind: 'none' }; pointer = { x: -999, y: -999 }; draw(); } });
+  cv.addEventListener('pointerdown', e => {
+    cv.focus({ preventScroll: true });
+    try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+    const p = pos(e); pointer = p;
+    typing = null;
+    if (word) {
+      const core = coreFor(word.text); word = null;
+      if (core && e.button === 0) { placeCore(core, p); press = null; hover = hit(p); draw(); return; }
+    }
+    if (e.button === 2 || (e.button === 0 && e.ctrlKey)) {
+      e.preventDefault();
+      if (pen) penCancel();
+      hover = hit(p); draw(); return;
+    }
+    if (e.button !== 0) return;
+    if ((e.altKey || e.metaKey) && !pen) {
+      const h = hit(p), seed = h.kind === 'atom' ? h.atom.id : h.kind === 'bond' ? h.bond.a : h.kind === 'ring' ? h.ring[0] : null;
+      if (seed != null) { grab = { ids: component(seed), copy: e.altKey, start: p, last: p, snap: snapshot(), moved: false }; hot = null; draw(); return; }
+    }
+    if (pen && pen.mode === 'latch') { penUpdate(p); penCommit(); press = null; hover = hit(p); draw(); return; }
+    hot = null;
+    const h = hit(p);
+    press = { p, h, moved: false };
+    if (h.kind === 'atom') penStart(h.atom.id, null, p);
+    draw();
+  });
+  cv.addEventListener('pointermove', e => {
+    const p = pos(e); pointer = p;
+    if (grab) grabMove(p);
+    else if (pen) { pen.moved = Math.max(pen.moved, dist(p, pen.down)); penUpdate(p); }
+    else if (press && (e.buttons & 1)) {
+      if (dist(p, press.p) > 5) {
+        press.moved = true;
+        if (press.h.kind === 'stamp' || press.h.kind === 'none') {
+          const snap = snapshot(), a = addAtom(press.p.x, press.p.y);
+          penStart(a.id, snap, press.p); pen.moved = dist(p, press.p); penUpdate(p);
+        }
+      }
+    } else hover = hit(p);
+    draw();
+  });
+  cv.addEventListener('pointerup', e => {
+    const p = pos(e); pointer = p;
+    if (grab) { if (grab.moved) history.push(grab.snap); grab = null; hover = hit(p); draw(); return; }
+    if (e.button !== 0) return;
+    if (pen && pen.mode === 'drag') {
+      if (pen.moved < 4 && pen.steps.length === 0 && pen.created.size === 0) pen.mode = 'latch';
+      else {
+        const tip = A(last(pen.nodes));
+        if (pen.steps.length === 0 && dist(p, tip) >= 8) {
+          const { best } = penBest(p, tip, null);
+          if (best) penStep(best);
+        }
+        penCommit();
+      }
+    } else if (press && !press.moved) {
+      const h = press.h;
+      if (h.kind === 'bond') { pushUndo(); const b = doc.bonds.find(x => x.id === h.bond.id); b.order = b.order % 3 + 1; version++; }
+      else if (h.kind === 'ring') { pushUndo(); aromatize(h.ring, true); }
+      else if (h.kind === 'stamp') applyPlan(h.plan);
+    }
+    press = null;
+    hover = pen ? { kind: 'none' } : hit(p);
+    draw();
+  });
+  function startTyping(e, bond) {
+    let target = hover.kind === 'atom' ? hover.atom.id : (hot != null && A(hot) && dist(pointer, A(hot)) <= 40 ? hot : null);
+    if (pen) {
+      const made = penNewBonds() > 0;
+      target = made ? last(pen.nodes) : (pen.created.size ? null : pen.nodes[0]);
+      if (made) penCommit(); else penCancel();
+    }
+    if (target == null || !A(target)) return false;
+    typing = { id: target, text: '', segs: bond ? [{ order: bond, turn: 0 }] : [] };
+    return true;
+  }
+  function bondSymbol(e) {
+    if (e.code === 'Space') return 1;
+    if (e.key === '=' || e.key === '#') return e.key === '=' ? 2 : 3;
+    if (e.key !== 'Process') return 0;
+    if (e.code === 'Minus') return e.shiftKey ? 2 : 0;
+    if (e.code === 'Equal') return 2;
+    return e.code === 'Digit3' && e.shiftKey ? 3 : 0;
+  }
+  window.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.code === 'KeyZ') { e.preventDefault(); typing = null; word = null; undo(); hover = hit(pointer); draw(); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.code === 'Escape') { if (pen) penCancel(); if (grab) { restore(grab.snap); grab = null; } typing = null; word = null; draw(); return; }
+    if (e.code === 'Enter') {
+      if (word) { const core = coreFor(word.text); word = null; if (core) placeCore(core, pointer); hover = hit(pointer); }
+      commitTyping(); draw(); return;
+    }
+    if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && typing && typing.segs.length) {
+      e.preventDefault();
+      last(typing.segs).turn += e.code === 'ArrowRight' ? 1 : -1;
+      draw(); return;
+    }
+    const sym = bondSymbol(e);
+    if (sym) {
+      if (e.code === 'Space') e.preventDefault();
+      if (word) return;
+      e.preventDefault();
+      if (typing && typing.text) return;
+      if (typing) typing.segs.push({ order: sym, turn: 0 });
+      else if (!startTyping(e, sym)) { draw(); return; }
+      draw(); return;
+    }
+    const letter = /^Key([A-Z])$/.exec(e.code), digit = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
+    if (e.code === 'Backspace' || e.code === 'Delete') {
+      e.preventDefault();
+      if (typing) {
+        if (typing.text) typing.text = typing.text.slice(0, -1); else typing.segs.pop();
+        if (!typing.text && !typing.segs.length) typing = null;
+      }
+      else if (word) { word.text = word.text.slice(0, -1); if (!word.text) word = null; }
+      else if (pen) {
+        const start = pen.created.size ? null : pen.nodes[0], armed = pen.mode === 'latch' && pen.steps.length === 0;
+        penCancel();
+        if (armed && start != null) { pushUndo(); removeAtom(start); prune(); hot = null; }
+        hover = hit(pointer);
+      }
+      else if (hover.kind === 'atom') { pushUndo(); removeAtom(hover.atom.id); prune(); hot = null; hover = hit(pointer); }
+      else if (hover.kind === 'bond') { pushUndo(); removeBond(hover.bond.id); prune(); hover = hit(pointer); }
+      draw(); return;
+    }
+    if (digit && word) word = null;
+    if (digit && !typing) {
+      const d = +digit[1];
+      if (d >= 3 && d <= 8) {
+        e.preventDefault();
+        if (d === 6) { ringArom = ringN === 6 ? !ringArom : true; ringN = 6; } else { ringN = d; ringArom = false; }
+        if (!pen) hover = hit(pointer);
+        draw();
+      }
+      return;
+    }
+    if (letter || digit) {
+      const ch = letter ? letter[1].toLowerCase() : digit[1];
+      if (word && hover.kind === 'atom') word = null;
+      if (word && letter) {
+        e.preventDefault(); word.text += ch;
+        clearTimeout(word.timer);
+        const dead = !coreNames.some(n => n.startsWith(word.text)), w = word;
+        word.timer = setTimeout(() => { if (word === w && !coreFor(w.text)) { word = null; draw(); } }, dead ? 900 : 4000);
+        draw(); return;
+      }
+      if (!typing) {
+        if (!startTyping(e, 0)) {
+          if (letter && !pen && pointer.x > -900) {
+            e.preventDefault(); const w = word = { text: ch, timer: 0 };
+            word.timer = setTimeout(() => { if (word === w && !coreFor(w.text)) { word = null; draw(); } }, coreNames.some(n => n.startsWith(ch)) ? 4000 : 900);
+          }
+          draw(); return;
+        }
+      }
+      e.preventDefault();
+      if (digit && !typing.text) return;
+      typing.text += ch;
+      draw();
+    }
+  });
+  document.getElementById('undo').addEventListener('click', () => { undo(); draw(); cv.focus(); });
+  document.getElementById('clear').addEventListener('click', () => {
+    if (pen) penCancel();
+    if (doc.atoms.length) { pushUndo(); doc.atoms = []; doc.bonds = []; version++; }
+    hot = null; typing = null; word = null; hover = { kind: 'none' }; draw(); cv.focus();
+  });
+
+  // ---------- rendering ----------
+  const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+  let INK, ACCENT, FONT;
+  function line(x1, y1, x2, y2) { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+  function trimFor(atom) {
+    const lg = labelGroups(atom);
+    if (!lg) return 0;
+    ctx.font = `14px ${FONT}`;
+    return Math.max(9, ctx.measureText(lg.groups[lg.anchor].t).width / 2 + 3.5);
+  }
+  function drawBond(b) {
+    const a = A(b.a), c = A(b.b), len = dist(a, c) || 1;
+    const ux = (c.x - a.x) / len, uy = (c.y - a.y) / len, nx = -uy, ny = ux;
+    const ta = trimFor(a), tc = trimFor(c);
+    const x1 = a.x + ux * ta, y1 = a.y + uy * ta, x2 = c.x - ux * tc, y2 = c.y - uy * tc;
+    if (b.order === 1) { line(x1, y1, x2, y2); return; }
+    if (b.order === 3) {
+      line(x1, y1, x2, y2);
+      [-4, 4].forEach(o => line(x1 + nx * o, y1 + ny * o, x2 + nx * o, y2 + ny * o));
+      return;
+    }
+    const rc = rings().byBond.get(b.id);
+    const da = bondsOf(a.id).length, dc = bondsOf(c.id).length;
+    if (!rc && (da === 1 || dc === 1)) {
+      [-2.4, 2.4].forEach(o => line(x1 + nx * o, y1 + ny * o, x2 + nx * o, y2 + ny * o));
+      return;
+    }
+    let side = 1;
+    if (rc) side = ((rc.x - a.x) * nx + (rc.y - a.y) * ny) >= 0 ? 1 : -1;
+    line(x1, y1, x2, y2);
+    const o = 4.6 * side, sa = ta ? 0 : 5, sc = tc ? 0 : 5;
+    line(x1 + nx * o + ux * sa, y1 + ny * o + uy * sa, x2 + nx * o - ux * sc, y2 + ny * o - uy * sc);
+  }
+  function drawGroups(lg, at, color, underline) {
+    const main = `14px ${FONT}`, sub = `10px ${FONT}`;
+    const widths = lg.groups.map(g => {
+      ctx.font = main; const w = ctx.measureText(g.t).width;
+      ctx.font = sub; return { w, s: g.sub ? ctx.measureText(g.sub).width : 0 };
+    });
+    let x = at.x - widths[lg.anchor].w / 2;
+    for (let i = 0; i < lg.anchor; i++) x -= widths[i].w + widths[i].s;
+    const x0 = x;
+    ctx.fillStyle = color; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    lg.groups.forEach((g, i) => {
+      ctx.font = main; ctx.fillText(g.t, x, at.y + 0.5); x += widths[i].w;
+      if (g.sub) { ctx.font = sub; ctx.fillText(g.sub, x, at.y + 4.5); x += widths[i].s; }
+    });
+    if (underline) { ctx.strokeStyle = color; ctx.lineWidth = 1.2; line(x0, at.y + 10, x, at.y + 10); }
+  }
+  function drawLabel(atom) {
+    const lg = labelGroups(atom);
+    if (!lg) return;
+    const live = preview && preview.mode === 'replace' && preview.atom.id === atom.id;
+    const eff = effLabel(atom), parsed = eff ? parseTyped(eff.join('')) : null;
+    const bad = parsed && parsed.free < orderSum(atom.id);
+    drawGroups(lg, atom, bad ? css('--destructive-text', '#dc2626') : live ? ACCENT : INK, live);
+  }
+  function drawSprout() {
+    const pts = preview.pts, tip = last(pts);
+    let from = preview.atom, fromTrim = trimFor(preview.atom);
+    const lg = groupsOf(preview.label, tip.order, (pts.length > 1 ? pts[pts.length - 2] : preview.atom).x - tip.x, true);
+    ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.6;
+    pts.forEach((q, i) => {
+      const len = dist(from, q), ux = (q.x - from.x) / len, uy = (q.y - from.y) / len, tq = i === pts.length - 1 && lg ? 9.5 : 0;
+      const offs = q.order === 2 ? [-2.4, 2.4] : q.order === 3 ? [-4, 0, 4] : [0];
+      offs.forEach(o => line(from.x + ux * fromTrim - uy * o, from.y + uy * fromTrim + ux * o, q.x - ux * tq - uy * o, q.y - uy * tq + ux * o));
+      from = q; fromTrim = 0;
+    });
+    if (lg) drawGroups(lg, tip, ACCENT, true);
+    ctx.fillStyle = ACCENT; ctx.globalAlpha = 0.4;
+    preview.alts.forEach(c => { ctx.beginPath(); ctx.arc(c.x, c.y, 2.2, 0, TAU); ctx.fill(); });
+    ctx.globalAlpha = 1;
+  }
+  function drawWord() {
+    const text = word.text, core = coreFor(text), known = coreNames.some(n => n.startsWith(text));
+    if (core) {
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.6;
+      const P = id => { const a = core.atoms.find(x => x.id === id); return { x: a.x + pointer.x, y: a.y + pointer.y }; };
+      core.bonds.forEach(b => {
+        const a = P(b.a), c = P(b.b); line(a.x, a.y, c.x, c.y);
+        if (b.order === 2) {
+          const mx = (a.x + c.x) / 2 - pointer.x, my = (a.y + c.y) / 2 - pointer.y, m = Math.hypot(mx, my) || 1;
+          const ox = -mx / m * 4.5, oy = -my / m * 4.5, k = 0.18;
+          line(a.x + ox + (c.x - a.x) * k, a.y + oy + (c.y - a.y) * k, c.x + ox - (c.x - a.x) * k, c.y + oy - (c.y - a.y) * k);
+        }
+      });
+      ctx.globalAlpha = 1;
+    }
+    ctx.font = `13px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = core ? ACCENT : known ? INK : css('--destructive-text', '#dc2626');
+    ctx.globalAlpha = core ? 1 : 0.7;
+    ctx.fillText(text, pointer.x + 14, pointer.y + (core ? 62 : 16));
+    ctx.globalAlpha = 1;
+  }
+  function drawPlan(plan) {
+    const v = plan.verts, n = v.length;
+    const c = { x: v.reduce((s, p) => s + p.x, 0) / n, y: v.reduce((s, p) => s + p.y, 0) / n };
+    ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.55;
+    v.forEach((a, i) => {
+      const b = v[(i + 1) % n];
+      if (!(a.id != null && b.id != null && bondBetween(a.id, b.id))) line(a.x, a.y, b.x, b.y);
+      if (plan.arom && i % 2 === 0) {
+        const k = 0.78, m = 0.5 * (1 - 0.7);
+        const ax = c.x + (a.x - c.x) * k, ay = c.y + (a.y - c.y) * k, bx = c.x + (b.x - c.x) * k, by = c.y + (b.y - c.y) * k;
+        line(ax + (bx - ax) * m, ay + (by - ay) * m, bx - (bx - ax) * m, by - (by - ay) * m);
+      }
+    });
+    if (!plan.arom) {
+      ctx.fillStyle = ACCENT; ctx.font = `12px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(n), c.x, c.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+  function setHint() {
+    const ringName = ringArom && ringN === 6 ? 'ベンゼン環' : `${ringN}員環`;
+    let t = '';
+    if (grab) t = grab.copy ? '離すと複製を置く。Esc でやめる' : '離すと移動を確定。Esc でやめる';
+    else if (word) t = coreFor(word.text) ? 'クリックまたは Enter で置く' : '骨格名を入力中（indole, py, naph, quinoline, furan …）';
+    else if (typing) t = preview && preview.mode === 'sprout' ? 'スペースでさらに伸びる。← → で向きが変わる。Enter で確定、Esc でやめる' : '原子を置き換える。Enter で確定、Esc でやめる';
+    else if (pen) t = pen.mode === 'latch' ? '動かすと結合が伸びる。クリックで確定、Esc でやめる' : '離すと確定。戻ると取り消し';
+    else if (hover.kind === 'atom') t = '打つと置き換わる。スペースで結合が生える（n, ␣ome, ␣␣oh, =o, ␣#n）。Delete で消す';
+    else if (hover.kind === 'bond') t = 'クリックで 単 → 二重 → 三重';
+    else if (hover.kind === 'ring') t = 'クリックで二重結合を入れる / 外す';
+    else if (hover.kind === 'stamp') t = `クリックで${ringName}を置く。数字キー 3–8 で員数が変わる` + (hover.how === 'free' ? '。ドラッグなら鎖' : '');
+    else t = doc.atoms.length ? '原子から引く / 結合の横をクリック / ⌥ドラッグで複製、⌘ドラッグで移動' : 'クリックで環、ドラッグで鎖、名前を打つと骨格';
+    hintEl.textContent = t;
+  }
+  function draw() {
+    if (!W) return;
+    INK = css('--foreground', '#0f172a'); ACCENT = css('--brand', '') || css('--primary', '#1d4ed8');
+    FONT = getComputedStyle(document.body).fontFamily || 'sans-serif';
+    preview = typedPreview();
+    ctx.clearRect(0, 0, W, H);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+
+    if (!pen && hover.kind === 'ring') {
+      ctx.fillStyle = ACCENT; ctx.globalAlpha = 0.09; ctx.beginPath();
+      hover.ring.map(A).forEach((a, i) => i ? ctx.lineTo(a.x, a.y) : ctx.moveTo(a.x, a.y));
+      ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+    }
+    if (!pen && hover.kind === 'bond') {
+      const b = doc.bonds.find(x => x.id === hover.bond.id);
+      if (b) { ctx.strokeStyle = ACCENT; ctx.globalAlpha = 0.2; ctx.lineWidth = 11; line(A(b.a).x, A(b.a).y, A(b.b).x, A(b.b).y); ctx.globalAlpha = 1; }
+    }
+
+    const pending = new Set(pen ? pen.steps.map(s => s.bond).filter(Boolean) : []);
+    ctx.lineWidth = 1.6;
+    for (const b of doc.bonds) { ctx.strokeStyle = pending.has(b.id) ? ACCENT : INK; drawBond(b); }
+    for (const a of doc.atoms) drawLabel(a);
+
+    if (!pen && !word && !typing && hover.kind === 'stamp') drawPlan(hover.plan);
+    if (preview && preview.mode === 'sprout') drawSprout();
+    if (word) drawWord();
+    if (!pen && hover.kind === 'atom' && A(hover.atom.id)) {
+      const a = A(hover.atom.id);
+      ctx.fillStyle = ACCENT; ctx.globalAlpha = 0.16; ctx.beginPath(); ctx.arc(a.x, a.y, 10, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
+    }
+    if (!pen && hot != null && A(hot) && !(hover.kind === 'atom' && hover.atom.id === hot)) {
+      const a = A(hot);
+      ctx.strokeStyle = ACCENT; ctx.globalAlpha = 0.5; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(a.x, a.y, 8, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
+    }
+    if (pen) {
+      const n = pen.nodes, tip = A(last(n)), prev = n.length > 1 ? A(n[n.length - 2]) : null;
+      ctx.fillStyle = ACCENT;
+      ctx.globalAlpha = 0.45;
+      for (const c of candidates(tip, prev)) { ctx.beginPath(); ctx.arc(c.x, c.y, 2.2, 0, TAU); ctx.fill(); }
+      ctx.globalAlpha = 0.3; ctx.strokeStyle = ACCENT; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+      line(tip.x, tip.y, pointer.x, pointer.y); ctx.setLineDash([]);
+      ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(tip.x, tip.y, 3.2, 0, TAU); ctx.fill();
+      if (pen.created.size >= 3) {
+        ctx.font = `11px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText(`C${pen.created.size}`, tip.x + 9, tip.y - 11);
+      }
+    }
+    setHint();
+  }
+  function resize() {
+    const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    if (!r.width) return;
+    W = r.width; H = r.height;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw();
+  }
+  new ResizeObserver(resize).observe(cv);
+  resize();
+
+  window.__proto = {
+    state: () => ({
+      atoms: doc.atoms.map(a => ({ id: a.id, label: a.label ? a.label.join('') : 'C', deg: bondsOf(a.id).length, x: Math.round(a.x), y: Math.round(a.y) })),
+      bonds: doc.bonds.map(b => ({ a: b.a, b: b.b, order: b.order, len: Math.round(dist(A(b.a), A(b.b)) * 10) / 10 })),
+      rings: rings().rings.map(r => r.length), ringN, ringArom, pen: pen ? pen.mode : null, hover: hover.kind + (hover.how ? ':' + hover.how : ''), pointer: { x: Math.round(pointer.x), y: Math.round(pointer.y) }, word: word ? word.text : null, typing: typing ? typing.text : null,
+    }),
+  };
+})();
+</script>
