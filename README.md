@@ -34,7 +34,7 @@ Command Line Tools on macOS do not ship XCTest, so the behavioral suite is an ex
 - `1`, `2`: set a single or double bond. `3` `4` `5` `7` `8`: set a saturated ring of that size. `6` sets cyclohexane, and `6` again switches between cyclohexane and benzene. The setting stays until changed.
 - Atom with two skeleton bonds and a substituent on the outward axis, then `Space`: the substituent turns 30° aside and the new bond takes the other 30° slot. Everything beyond the substituent turns with it, and one undo reverses both.
 - Atom, drag: pull bonds along the rail directions. Move back to remove them.
-- Atom, click then move then click: the same as a drag without holding the button. A click commits and ends the pen. A click without movement, or `Esc`, stops.
+- Atom, click then move then click: the same as a drag without holding the button. A click or `Return` commits and ends the pen. A click without movement, or `Esc`, stops.
 - Atom, letters then `Return`: replace the atom (`n`, `o`, `ome`, `cooh`).
 - Atom, `Space` then optional letters then `Return`: grow one single bond per `Space`. The letters label the last atom (`␣ome`, `␣␣oh`).
 - Atom, `=` or `#` instead of `Space`: grow a double or triple bond (`=o`, `␣#n`).

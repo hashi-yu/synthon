@@ -280,7 +280,7 @@ public struct NudgeState: Hashable, Sendable {
     /// The visual turn sign for this run, fixed when it starts.
     public var direction: Double
 
-    public init(bond: BondID, grabbed: AtomID, pivot: AtomID, at: Point2D, direction: Double) {
+    public init(bond: BondID, grabbed: AtomID, pivot: AtomID, at: Point2D, direction: Double = 1) {
         self.bond = bond
         self.grabbed = grabbed
         self.pivot = pivot

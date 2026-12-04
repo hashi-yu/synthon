@@ -159,12 +159,12 @@ extension Editor {
             state.note = "A ring bond cannot be adjusted"
             return true
         }
-        if live == nil {
-            pushUndo(&state)
-        }
         guard let pivotPoint = EditorDocument.worldPosition(state.document, tune.pivot),
               let grabbedPoint = EditorDocument.worldPosition(state.document, tune.grabbed) else {
             return true
+        }
+        if live == nil {
+            pushUndo(&state)
         }
         let direction = live?.direction
             ?? ((grabbedPoint.y - pivotPoint.y) > 1e-6 ? -1.0 : 1.0)

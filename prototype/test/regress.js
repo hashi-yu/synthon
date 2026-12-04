@@ -219,6 +219,30 @@ await clear(); await move(200,200); await keys(['6']); await click(200,200); s =
   await move(bottom.x,bottom.y); await keys([' ','ArrowRight','Enter']); s = await raw();
   const added = s.atoms[s.atoms.length-1];
   ok('downward Space then ArrowRight moves the sprout rightward', ang(bottom, added)===60 && added.x>bottom.x, [ang(bottom,added), bottom, added]); }
+// O zero-bond latch and typed follow-up
+await clear(); await move(200,200); await keys(['1']); await click(200,200); s = await raw();
+const latch0 = s.atoms[0];
+await click(latch0.x,latch0.y); await keys(['Enter']); s = await raw();
+ok('0-bond latch then Enter exits the pen without adding atoms', s.atoms.length===2 && s.pen===null, [s.atoms.length,s.pen]);
+await clear(); await move(300,300); await keys(['1']); await click(300,300); s = await raw();
+const latchOrigin = s.atoms[0];
+await click(latchOrigin.x,latchOrigin.y);
+await move(latchOrigin.x-24,latchOrigin.y+24,12); await keys(['Enter']); s = await raw();
+const tracedTip = s.atoms[s.atoms.length-1];
+const hoverOnTip = s.hover==='atom' && Math.hypot(s.pointer.x-tracedTip.px,s.pointer.y-tracedTip.py)<=11;
+await keys(['n','Enter']); s = await raw();
+ok('a committed traced latch updates hover and a typed letter relabels the tip', s.pen===null && s.atoms.length===3 && hoverOnTip && s.atoms[s.atoms.length-1].label==='N', [s.pen,s.atoms.length,hoverOnTip,s.atoms.map(a=>a.label)]);
+// P downward two-Space chain turns visually left
+{ const arc = [];
+  for (let turns=0; turns<3; turns++) {
+    await clear(); await move(200,200); await keys(['6']); await click(200,200); s = await raw();
+    const b2 = s.atoms.reduce((a,b)=>a.y>b.y?a:b);
+    await move(b2.x,b2.y); await keys([' ',' ']);
+    for (let i=0;i<turns;i++) await p.keyboard.press('ArrowLeft');
+    await keys(['Enter']); s = await raw();
+    arc.push(ang(s.atoms[s.atoms.length-2], s.atoms[s.atoms.length-1]));
+  }
+  ok('downward two-Space chain turns left through 30, 90, and 150', arc.join()==='30,90,150', arc); }
 } catch (e) { res.push('FAIL threw ' + String(e)); }
 res.push('errors ' + JSON.stringify(errs));
 await p.shot({type:"jpeg",maxEdge:960,quality:80});

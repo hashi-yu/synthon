@@ -21,7 +21,7 @@ The Phase 0 app guessed intent from freehand mouse strokes. Two rewrites of the 
 | Anywhere | `3` `4` `5` `7` `8` | Set a saturated ring of that size. |
 | Anywhere | `6` | Set cyclohexane. Press `6` again to switch between cyclohexane and benzene. |
 | Atom | Drag | Pull bonds along fixed 120° directions. Move back to remove them. |
-| Atom | Click, move, click | The same as a drag, without holding the button. A click commits and ends the pen. Click without moving, or press `Esc`, to stop. |
+| Atom | Click, move, click | The same as a drag, without holding the button. A click or `Enter` commits and ends the pen. Click without moving, or press `Esc`, to stop. |
 | Atom | Type letters, `Enter` | Replace the atom: `n`, `o`, `ome`, `cooh`. |
 | Atom | `Space`, optional letters, `Enter` | Grow one single bond per `Space`. The letters label the last atom: `␣ome`, `␣␣oh`. |
 | Atom | `=` or `#` in place of `Space` | Grow a double or triple bond: `=o`, `␣#n`. |

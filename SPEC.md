@@ -25,11 +25,11 @@ Synthon is a macOS-only native chemical structure editor: Swift 5.10, AppKit, Co
 | Anywhere | `3` `4` `5` `7` `8` | Set a saturated ring of that size. The setting stays until changed. |
 | Anywhere | `6` | Set cyclohexane. Pressing `6` again switches between cyclohexane and benzene. |
 | Atom | Drag | Pull bonds along the rail directions. Moving back removes them. Reaching another atom bonds to it. |
-| Atom | Click, move, click | The same as a drag without holding the button. A click commits and ends the pen. A click without movement, or `Esc`, stops. |
+| Atom | Click, move, click | The same as a drag without holding the button. A click or `Return` commits and ends the pen. A click without movement, or `Esc`, stops. |
 | Atom | Letters, `Return` | Replace the atom: `n`, `o`, `ome`, `cooh`. |
 | Atom | `Space`, optional letters, `Return` | Grow one single bond per `Space`. The letters label the last atom: `␣ome`, `␣␣oh`. |
 | Atom | `=` or `#` in place of `Space` | Grow a double or triple bond: `=o`, `␣#n`. |
-| Atom, while growing | `←` `→` | Turn the last bond to the next open direction, counterclockwise or clockwise. |
+| Atom, while growing | `←` `→` | Turn the last bond to the next open direction in the screen direction of the arrow. |
 | Atom, while growing | `Delete` (Backspace) | Remove the last letter, then the last bond. |
 | Atom | `Space`, a skeleton name, `Return` | Attach the skeleton by one bond. `Tab` changes which skeleton atom is attached. |
 | Atom | A skeleton name, `Return` | Make the atom one of the skeleton's atoms. `Tab` changes which one. |
@@ -107,7 +107,7 @@ These three must be drawable by hand without a wrong result.
 
 1. N-Boc-4-methoxyindole: type `indole`, click; on C4 type `␣ome`; on N type `␣boc`.
 2. Heptan-3-one: drag a seven-carbon chain; on C3 type `=o`.
-3. trans-4-Aminocyclohexanol: press `6`, click; on C1 type `␣` `oh`; on C4 type `␣` `nh2`. Stereo bonds are currently unassigned.
+3. 4-Aminocyclohexanol: press `6`, click; on C1 type `␣` `oh`; on C4 type `␣` `nh2`. Stereo bonds are currently unassigned.
 
 ## Verification
 

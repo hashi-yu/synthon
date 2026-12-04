@@ -1,7 +1,7 @@
 import Foundation
 import SynthonCore
 
-/// The 63 behavior cases from `prototype/test/regress.js`, driven through the
+/// The 68 behavior cases from `prototype/test/regress.js`, driven through the
 /// same editor entry point the app uses.
 final class EditorRegressionChecks {
     let report = TestReporter()
@@ -1201,6 +1201,70 @@ private final class Sequence {
             "a hydrogen count above Int.max is drawn invalid",
             overBad,
             String(describing: overPreview)
+        )
+
+        // V zero-bond latch and typed follow-up
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["1"])
+        editor.click(200, 200)
+        s = editor.snapshot
+        let latchZero = s.atoms[0]
+        editor.move(latchZero.point.x, latchZero.point.y)
+        editor.click(latchZero.point.x, latchZero.point.y)
+        editor.keys(["Enter"])
+        s = editor.snapshot
+        report.verify(
+            "0-bond latch then Enter exits the pen without adding atoms",
+            !editor.isPenActive && s.atoms.count == 2,
+            "\(s.atoms.count) \(editor.modeName)"
+        )
+
+        editor.clear()
+        editor.move(300, 300)
+        editor.keys(["1"])
+        editor.click(300, 300)
+        s = editor.snapshot
+        let latchTrace = s.atoms[0]
+        editor.move(latchTrace.point.x, latchTrace.point.y)
+        editor.click(latchTrace.point.x, latchTrace.point.y)
+        editor.move(latchTrace.point.x - 24, latchTrace.point.y + 24)
+        editor.keys(["Enter"])
+        s = editor.snapshot
+        let tracedTip = s.atoms.last!
+        let hoverOnTip = editor.hoverName == "atom"
+            && editor.state.pointer.distance(to: tracedTip.point) <= 11
+        editor.keys(["n", "Enter"])
+        s = editor.snapshot
+        report.verify(
+            "a committed traced latch updates hover and a typed letter relabels the tip",
+            !editor.isPenActive && s.atoms.count == 3 && hoverOnTip
+                && s.atoms.last?.label == "N",
+            "\(s.atoms.count) \(editor.modeName) \(hoverOnTip) \(s.labels)"
+        )
+
+        // W downward two-Space chain turns visually left
+        var leftArc: [Int] = []
+        for turns in 0..<3 {
+            editor.clear()
+            editor.move(200, 200)
+            editor.keys(["6"])
+            editor.click(200, 200)
+            s = editor.snapshot
+            let bottomTurn = s.atoms.max { $0.point.y < $1.point.y }!
+            editor.move(bottomTurn.point.x, bottomTurn.point.y)
+            editor.keys([" ", " "])
+            if turns > 0 {
+                editor.keys(Array(repeating: "ArrowLeft", count: turns))
+            }
+            editor.keys(["Enter"])
+            s = editor.snapshot
+            leftArc.append(angle(s.atoms[s.atoms.count - 2].point, s.atoms[s.atoms.count - 1].point))
+        }
+        report.verify(
+            "downward two-Space chain turns left through 30, 90, and 150",
+            leftArc == [30, 90, 150],
+            "\(leftArc)"
         )
     }
 

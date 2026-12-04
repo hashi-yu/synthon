@@ -280,7 +280,7 @@
       }
       const n = opts.length, flip = Math.sin(opts[def]) > 1e-6 ? -1 : 1, ang = opts[(((def + seg.turn * flip) % n) + n) % n];
       alts = opts.filter(a => a !== ang).map(a => ({ x: cur.x + L * Math.cos(a), y: cur.y + L * Math.sin(a) }));
-      cur = { x: cur.x + L * Math.cos(ang), y: cur.y + L * Math.sin(ang), order: seg.order, stereo: seg.stereo || null };
+      cur = { x: cur.x + L * Math.cos(ang), y: cur.y + L * Math.sin(ang), order: seg.order, stereo: null };
       pts.push(cur); prevAng = ang;
     });
     return { pts, alts };
@@ -823,6 +823,7 @@
     return e.code === 'Digit3' && e.shiftKey ? 3 : 0;
   }
   window.addEventListener('keydown', e => {
+    if (e.code === 'ArrowUp' || e.code === 'ArrowDown') { e.preventDefault(); return; }
     if ((e.metaKey || e.ctrlKey) && e.code === 'KeyZ') { e.preventDefault(); typing = null; word = null; undo(); hover = hit(pointer); draw(); return; }
     if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !e.metaKey && !e.ctrlKey && !typing && !pen && !word) {
       const sign = e.code === 'ArrowRight' ? 1 : -1;
@@ -830,7 +831,7 @@
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.code === 'Escape') { if (pen) penCancel(); if (grab) { restore(grab.snap); grab = null; } if (tune) { restore(tune.snap); tune = null; } typing = null; word = null; draw(); return; }
-    if (e.code === 'Enter') {
+    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
       if (word) { const core = coreFor(word.text); word = null; if (core) placeCore(core, pointer); hover = hit(pointer); }
       if (pen && pen.mode === 'latch') { penCommit(); hover = hit(pointer); draw(); return; }
       commitTyping(); draw(); return;
@@ -915,7 +916,7 @@
   document.getElementById('clear').addEventListener('click', () => {
     if (pen) penCancel();
     if (doc.atoms.length) { pushUndo(); doc.atoms = []; doc.bonds = []; version++; }
-    hot = null; typing = null; word = null; hover = { kind: 'none' }; draw(); cv.focus();
+    hot = null; typing = null; word = null; nudge = null; hover = { kind: 'none' }; draw(); cv.focus();
   });
 
   // ---------- rendering ----------
