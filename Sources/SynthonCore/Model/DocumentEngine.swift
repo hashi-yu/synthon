@@ -414,6 +414,15 @@ public enum DocumentEngine {
         cut(document, bonds: [bondID])
     }
 
+    /// Splits every molecule into connected components and drops arrows whose
+    /// endpoints no longer exist. Drawing code uses this after erasing.
+    public static func normalize(_ document: Document) -> Document {
+        var document = document
+        document.molecules = document.molecules.flatMap(splitDisconnected)
+        document.removeDanglingArrows()
+        return document
+    }
+
     public static func cut(_ document: Document, bonds bondIDs: [BondID]) -> Document {
         let targets = Set(bondIDs)
         guard !targets.isEmpty else { return document }
