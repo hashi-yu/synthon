@@ -54,6 +54,7 @@ extension Editor {
             )
         }
 
+        result.tune = tuneInfo(state, scale)
         result.hint = hint(state, typed: result.typed)
         return result
     }
@@ -316,6 +317,10 @@ extension Editor {
     // MARK: - Hints
 
     static func hint(_ state: EditorState, typed: TypedPreview?) -> String {
+        if !state.note.isEmpty { return state.note }
+        if case .tuning = state.mode {
+            return "Release to commit. Blue when it locks to a standard. Hold Shift to keep the far side's direction"
+        }
         if case .grabbing(let grab) = state.mode {
             return grab.copy ? "Release to duplicate. Esc cancels" : "Release to move. Esc cancels"
         }
@@ -345,7 +350,7 @@ extension Editor {
         case .atom:
             return "Type to replace. Space grows a bond (n, ␣ome, ␣␣oh, =o, ␣#n). Delete removes"
         case .bond:
-            return "Click cycles single, double, triple. ↑ wedge, ↓ hash (narrow end at the pointer)"
+            return "Click cycles single, double, triple. Drag or ← → adjusts the angle, Shift+← → the length (⌥ keeps the far side's direction). ↑ wedge, ↓ hash"
         case .ring:
             return "Click to add or remove alternating double bonds"
         case .stamp(_, let how):

@@ -210,6 +210,56 @@ public struct NamingState: Sendable {
     }
 }
 
+/// A bond adjustment in progress. Everything in `atoms` is reachable from the
+/// grabbed end without crossing `bond`; `base` holds its world position when the
+/// adjustment started.
+public struct TuneState: Sendable {
+    public var bond: BondID
+    public var pivot: AtomID
+    public var grabbed: AtomID
+    public var atoms: Set<AtomID>
+    public var base: [AtomID: Point2D]
+    public var start: Point2D
+    public var snapshot: Document
+    public var moved: Bool
+
+    public init(
+        bond: BondID,
+        pivot: AtomID,
+        grabbed: AtomID,
+        atoms: Set<AtomID>,
+        base: [AtomID: Point2D],
+        start: Point2D,
+        snapshot: Document,
+        moved: Bool = false
+    ) {
+        self.bond = bond
+        self.pivot = pivot
+        self.grabbed = grabbed
+        self.atoms = atoms
+        self.base = base
+        self.start = start
+        self.snapshot = snapshot
+        self.moved = moved
+    }
+}
+
+/// The bond a run of arrow-key nudges targets, so the run stays one undo step
+/// even after the bond moves out from under the pointer.
+public struct NudgeState: Hashable, Sendable {
+    public var bond: BondID
+    public var grabbed: AtomID
+    public var pivot: AtomID
+    public var at: Point2D
+
+    public init(bond: BondID, grabbed: AtomID, pivot: AtomID, at: Point2D) {
+        self.bond = bond
+        self.grabbed = grabbed
+        self.pivot = pivot
+        self.at = at
+    }
+}
+
 public struct GrabState: Sendable {
     public var atoms: Set<AtomID>
     public var copy: Bool
@@ -242,6 +292,7 @@ public enum EditorMode: Sendable {
     case typing(TypingState)
     case naming(NamingState)
     case grabbing(GrabState)
+    case tuning(TuneState)
 }
 
 public struct EditorState: Sendable {
@@ -254,6 +305,8 @@ public struct EditorState: Sendable {
     public var hover: EditorHit
     public var hotAtom: AtomID?
     public var mode: EditorMode
+    public var nudge: NudgeState?
+    public var note: String
 
     public init(
         document: Document = Document(),
@@ -264,7 +317,9 @@ public struct EditorState: Sendable {
         pointer: Point2D = Point2D(x: -999, y: -999),
         hover: EditorHit = .none,
         hotAtom: AtomID? = nil,
-        mode: EditorMode = .idle
+        mode: EditorMode = .idle,
+        nudge: NudgeState? = nil,
+        note: String = ""
     ) {
         self.document = document
         self.undoStack = undoStack
@@ -275,6 +330,8 @@ public struct EditorState: Sendable {
         self.hover = hover
         self.hotAtom = hotAtom
         self.mode = mode
+        self.nudge = nudge
+        self.note = note
     }
 }
 
@@ -412,12 +469,40 @@ public struct HoverPreview: Hashable, Sendable {
     }
 }
 
+/// The locked state of a bond being adjusted, drawn beside its grabbed end.
+public struct TunePreview: Hashable, Sendable {
+    public var pivot: Point2D
+    public var grabbed: Point2D
+    public var length: Double
+    public var onAngle: Bool
+    public var onLength: Bool
+    /// The smallest angle in degrees to another bond at the pivot.
+    public var bondAngle: Double?
+
+    public init(
+        pivot: Point2D,
+        grabbed: Point2D,
+        length: Double,
+        onAngle: Bool,
+        onLength: Bool,
+        bondAngle: Double?
+    ) {
+        self.pivot = pivot
+        self.grabbed = grabbed
+        self.length = length
+        self.onAngle = onAngle
+        self.onLength = onLength
+        self.bondAngle = bondAngle
+    }
+}
+
 public struct EditorPreview: Sendable {
     public var hover: HoverPreview
     public var ringPlan: RingPlan?
     public var pen: PenPreview?
     public var typed: TypedPreview?
     public var naming: NamingPreview?
+    public var tune: TunePreview?
     public var hint: String
 
     public init(
@@ -426,6 +511,7 @@ public struct EditorPreview: Sendable {
         pen: PenPreview? = nil,
         typed: TypedPreview? = nil,
         naming: NamingPreview? = nil,
+        tune: TunePreview? = nil,
         hint: String = ""
     ) {
         self.hover = hover
@@ -433,6 +519,7 @@ public struct EditorPreview: Sendable {
         self.pen = pen
         self.typed = typed
         self.naming = naming
+        self.tune = tune
         self.hint = hint
     }
 }

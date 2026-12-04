@@ -17,8 +17,8 @@ public enum Editor {
         switch event {
         case .pointerDown(let point, let button, let modifiers):
             pointerDown(point, button, modifiers, &state, scale)
-        case .pointerMove(let point, _):
-            pointerMove(point, &state, scale)
+        case .pointerMove(let point, let modifiers):
+            pointerMove(point, modifiers, &state, scale)
         case .pointerUp(let point, let button, _):
             pointerUp(point, button, &state, scale)
         case .key(let key, let modifiers):
@@ -55,6 +55,7 @@ public enum Editor {
     }
 
     static func undo(_ state: inout EditorState, _ zoom: Double) {
+        state.nudge = nil
         if case .pen = state.mode {
             cancelPen(&state)
             state.hover = hit(state, at: state.pointer, zoom: zoom)
@@ -69,6 +70,7 @@ public enum Editor {
     }
 
     static func redo(_ state: inout EditorState, _ zoom: Double) {
+        state.nudge = nil
         guard let next = state.redoStack.popLast() else { return }
         state.undoStack.append(state.document)
         state.document = next
@@ -86,6 +88,8 @@ public enum Editor {
         state.mode = .idle
         state.hotAtom = nil
         state.hover = .none
+        state.nudge = nil
+        state.note = ""
     }
 
     // MARK: - Pointer
@@ -98,6 +102,8 @@ public enum Editor {
         _ zoom: Double
     ) {
         state.pointer = point
+        state.nudge = nil
+        state.note = ""
         if case .typing = state.mode { state.mode = .idle }
 
         if case .naming(let naming) = state.mode {
@@ -166,11 +172,19 @@ public enum Editor {
         state.hover = candidate
     }
 
-    static func pointerMove(_ point: Point2D, _ state: inout EditorState, _ zoom: Double) {
+    static func pointerMove(
+        _ point: Point2D,
+        _ modifiers: EditorModifiers,
+        _ state: inout EditorState,
+        _ zoom: Double
+    ) {
         state.pointer = point
         switch state.mode {
         case .grabbing:
             grabMove(point, &state, zoom)
+        case .tuning(var tune):
+            tuneDrag(&tune, to: point, keep: modifiers.contains(.shift), &state)
+            state.mode = .tuning(tune)
         case .pen(var pen):
             pen.moved = max(pen.moved, point.distance(to: pen.down))
             state.mode = .pen(pen)
@@ -180,6 +194,13 @@ public enum Editor {
                 press.moved = true
                 state.mode = .pressing(press)
                 switch press.hit {
+                case .bond(let bond):
+                    if var tune = tuneStart(bond, at: press.start, grabbed: nil, state) {
+                        tuneDrag(&tune, to: point, keep: modifiers.contains(.shift), &state)
+                        state.mode = .tuning(tune)
+                    } else {
+                        state.note = "A ring bond cannot be adjusted"
+                    }
                 case .stamp, .none:
                     let snapshot = state.document
                     let atom = EditorDocument.addAtom(&state.document, at: press.start)
@@ -194,6 +215,7 @@ public enum Editor {
                 }
             }
         case .idle, .typing, .naming:
+            state.note = ""
             state.hover = hit(state, at: point, zoom: zoom)
         }
     }
@@ -207,6 +229,12 @@ public enum Editor {
         state.pointer = point
         if case .grabbing(let grab) = state.mode {
             if grab.moved { pushSnapshot(&state, grab.snapshot) }
+            state.mode = .idle
+            state.hover = hit(state, at: point, zoom: zoom)
+            return
+        }
+        if case .tuning(let tune) = state.mode {
+            if tune.moved { pushSnapshot(&state, tune.snapshot) }
             state.mode = .idle
             state.hover = hit(state, at: point, zoom: zoom)
             return
@@ -266,9 +294,35 @@ public enum Editor {
             if case .grabbing(let grab) = state.mode {
                 state.document = grab.snapshot
             }
+            if case .tuning(let tune) = state.mode {
+                state.document = tune.snapshot
+            }
             state.mode = .idle
             state.hover = hit(state, at: state.pointer, zoom: zoom)
             return
+        }
+
+        if key == .arrowLeft || key == .arrowRight,
+           !modifiers.contains(.command), !modifiers.contains(.control) {
+            let typingActive: Bool
+            if case .typing = state.mode { typingActive = true } else { typingActive = false }
+            let penActive: Bool
+            if case .pen = state.mode { penActive = true } else { penActive = false }
+            let namingActive: Bool
+            if case .naming = state.mode { namingActive = true } else { namingActive = false }
+            if !typingActive, !penActive, !namingActive {
+                let sign = key == .arrowRight ? 1.0 : -1.0
+                let shifted = modifiers.contains(.shift)
+                if tuneKey(
+                    angleDelta: shifted ? 0 : sign * EditorGeometry.radians(1),
+                    lengthDelta: shifted ? sign : 0,
+                    keep: modifiers.contains(.option),
+                    &state,
+                    zoom
+                ) {
+                    return
+                }
+            }
         }
 
         if key == .returnKey {
