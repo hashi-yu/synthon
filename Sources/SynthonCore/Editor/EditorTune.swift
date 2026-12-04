@@ -161,20 +161,25 @@ extension Editor {
         }
         if live == nil {
             pushUndo(&state)
-            state.nudge = NudgeState(
-                bond: bondID,
-                grabbed: tune.grabbed,
-                pivot: tune.pivot,
-                at: state.pointer
-            )
         }
         guard let pivotPoint = EditorDocument.worldPosition(state.document, tune.pivot),
               let grabbedPoint = EditorDocument.worldPosition(state.document, tune.grabbed) else {
             return true
         }
+        let direction = live?.direction
+            ?? ((grabbedPoint.y - pivotPoint.y) > 1e-6 ? -1.0 : 1.0)
+        if live == nil {
+            state.nudge = NudgeState(
+                bond: bondID,
+                grabbed: tune.grabbed,
+                pivot: tune.pivot,
+                at: state.pointer,
+                direction: direction
+            )
+        }
         tuneTo(
             &tune,
-            angle: EditorGeometry.angle(pivotPoint, grabbedPoint) + angleDelta,
+            angle: EditorGeometry.angle(pivotPoint, grabbedPoint) + angleDelta * direction,
             length: max(minimumTuneLength, grabbedPoint.distance(to: pivotPoint) + lengthDelta),
             keep: keep,
             &state

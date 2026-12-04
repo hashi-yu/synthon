@@ -320,36 +320,6 @@ extension Editor {
         state.document.molecules[moleculeIndex].bonds[position].order = order
     }
 
-    static func setStereo(
-        _ bondID: BondID,
-        _ stereo: BondStereo,
-        pointer: Point2D,
-        _ state: inout EditorState
-    ) {
-        guard let molecule = state.document.molecule(containing: bondID),
-              let moleculeIndex = state.document.moleculeIndex(molecule.id),
-              let position = state.document.molecules[moleculeIndex].bonds.firstIndex(where: { $0.id == bondID }),
-              let a = state.document.molecules[moleculeIndex].worldPosition(of: state.document.molecules[moleculeIndex].bonds[position].a),
-              let b = state.document.molecules[moleculeIndex].worldPosition(of: state.document.molecules[moleculeIndex].bonds[position].b) else {
-            return
-        }
-        pushUndo(&state)
-        var bond = state.document.molecules[moleculeIndex].bonds[position]
-        let flip = pointer.distance(to: b) < pointer.distance(to: a)
-        if !flip && bond.stereo == stereo {
-            bond.stereo = .none
-        } else {
-            if flip {
-                let swapped = bond.a
-                bond.a = bond.b
-                bond.b = swapped
-            }
-            bond.order = .single
-            bond.stereo = stereo
-        }
-        state.document.molecules[moleculeIndex].bonds[position] = bond
-    }
-
     static func placeCore(_ core: CoreSkeleton, at point: Point2D, _ state: inout EditorState) {
         pushUndo(&state)
         var idMap: [Int: AtomID] = [:]

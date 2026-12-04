@@ -182,35 +182,43 @@ private final class Sequence {
         editor.up(chain[0].point.x - 40, chain[0].point.y + 20)
         s = editor.snapshot
         report.verify(
-            "second click commits and stays armed",
-            s.atoms.count == 17 && editor.isPenLatched,
+            "tracing and clicking commits and exits the pen",
+            s.atoms.count == 17 && !editor.isPenActive,
             "\(s.atoms.count) \(editor.modeName)"
         )
 
-        let tip = s.atoms.last!
+        let tip = s.atoms[16]
+        editor.click(tip.point.x, tip.point.y)
+        report.verify(
+            "clicking the new tip arms the pen again",
+            editor.isPenLatched,
+            editor.modeName
+        )
+
         editor.move(tip.point.x - 40, tip.point.y - 20)
-        editor.down(tip.point.x - 40, tip.point.y - 20)
-        editor.up(tip.point.x - 40, tip.point.y - 20)
+        editor.keys(["Enter"])
         s = editor.snapshot
         report.verify(
-            "third click adds the next bond",
-            s.atoms.count == 18 && editor.isPenLatched,
+            "tracing and pressing Enter commits and exits the pen",
+            s.atoms.count == 18 && !editor.isPenActive,
             "\(s.atoms.count) \(editor.modeName)"
         )
 
-        editor.down(tip.point.x - 40, tip.point.y - 20)
-        editor.up(tip.point.x - 40, tip.point.y - 20)
+        let tip2 = s.atoms[17]
+        editor.click(tip2.point.x, tip2.point.y)
+        editor.down(tip2.point.x, tip2.point.y)
+        editor.up(tip2.point.x, tip2.point.y)
         s = editor.snapshot
         report.verify(
-            "click without moving ends the pen",
-            s.atoms.count == 18 && editor.modeName == "idle",
+            "clicking without moving stops the latch cleanly",
+            s.atoms.count == 18 && !editor.isPenActive,
             "\(s.atoms.count) \(editor.modeName)"
         )
 
         editor.undo()
         s = editor.snapshot
         report.verify(
-            "each click is one undo step",
+            "one undo removes a committed latch stroke",
             s.atoms.count == 17,
             "\(s.atoms.count)"
         )
@@ -387,12 +395,12 @@ private final class Sequence {
         s = editor.snapshot
         let tp = s.atoms.min { $0.point.y < $1.point.y }!
         editor.move(tp.point.x, tp.point.y)
-        editor.keys([" ", "ArrowUp", "o", "h", "Enter"])
+        editor.keys([" ", "ArrowUp", "ArrowDown", "o", "h", "Enter"])
         s = editor.snapshot
         var bond = s.bonds.last!
         report.verify(
-            "up arrow while growing makes a wedge from the origin",
-            bond.stereo == .wedge && bond.a == tp.id && s.labels == "O:1",
+            "up and down arrows while growing leave the sprout plain",
+            bond.stereo == .none && bond.a == tp.id && s.labels == "O:1",
             "\(bond.stereo) a=\(bond.a) labels=\(s.labels)"
         )
 
@@ -405,32 +413,18 @@ private final class Sequence {
         s = editor.snapshot
         bond = s.bonds.last!
         report.verify(
-            "down arrow on a bond makes a hash",
-            bond.stereo == .dash && bond.a == tp.id,
+            "down arrow on a hovered bond does nothing",
+            bond.stereo == .none && bond.a == tp.id,
             "\(bond.stereo) a=\(bond.a)"
         )
 
         editor.keys(["ArrowUp"])
         s = editor.snapshot
         bond = s.bonds.last!
-        report.verify("up arrow on a bond makes a wedge", bond.stereo == .wedge, "\(bond.stereo)")
-
-        editor.keys(["ArrowUp"])
-        s = editor.snapshot
-        bond = s.bonds.last!
-        report.verify("up arrow again clears it", bond.stereo == .none, "\(bond.stereo)")
-
-        editor.move(
-            tp.point.x + (oxygen.point.x - tp.point.x) * 0.6,
-            tp.point.y + (oxygen.point.y - tp.point.y) * 0.6
-        )
-        editor.keys(["ArrowDown"])
-        s = editor.snapshot
-        bond = s.bonds.last!
         report.verify(
-            "narrow end follows the pointer",
-            bond.stereo == .dash && bond.a == oxygen.id,
-            "\(bond.stereo) a=\(bond.a) expected \(oxygen.id)"
+            "up arrow on a hovered bond does nothing",
+            bond.stereo == .none && bond.a == tp.id,
+            "\(bond.stereo) a=\(bond.a)"
         )
 
         // J skeleton on an atom
@@ -574,30 +568,31 @@ private final class Sequence {
         )
 
         editor.undo()
-        let arrowStart = grab(s0, 2, 3)
-        editor.move(arrowStart.x, arrowStart.y)
+        let downStart = grab(s0, 2, 3)
+        editor.move(downStart.x, downStart.y)
         editor.keys(
             ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"],
             modifiers: [.option]
         )
         s1 = editor.snapshot
         report.verify(
-            "option arrow turns the bond and keeps the direction beyond",
-            near(direction(s1, 2, 3), direction(s0, 2, 3) + 4, 0.01)
-                && near(direction(s1, 3, 4), direction(s0, 3, 4), 0.01),
-            ""
+            "option arrow on a downward bond keeps the direction beyond",
+            near(direction(s1, 2, 3), direction(s0, 2, 3) - 4, 0.01)
+                && near(direction(s1, 3, 4), direction(s0, 3, 4), 0.01)
+                && point(s1, 3).point.x > point(s0, 3).point.x,
+            "\(direction(s1, 2, 3) - direction(s0, 2, 3)) \(point(s1, 3).point.x - point(s0, 3).point.x)"
         )
 
         editor.undo()
-        editor.move(arrowStart.x + 1, arrowStart.y)
-        editor.move(arrowStart.x, arrowStart.y)
+        editor.move(downStart.x + 1, downStart.y)
+        editor.move(downStart.x, downStart.y)
         editor.keys(["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"])
         s1 = editor.snapshot
         report.verify(
-            "right arrow turns the bond one degree per press",
-            near(direction(s1, 2, 3), direction(s0, 2, 3) + 5, 0.01)
-                && abs(span(s1, 2, 3) - 36) < 0.01,
-            "\(direction(s1, 2, 3) - direction(s0, 2, 3))"
+            "right arrow turns a downward bond counterclockwise",
+            near(direction(s1, 2, 3), direction(s0, 2, 3) - 5, 0.01)
+                && point(s1, 3).point.x > point(s0, 3).point.x,
+            "\(direction(s1, 2, 3) - direction(s0, 2, 3)) \(point(s1, 3).point.x - point(s0, 3).point.x)"
         )
 
         editor.keys(["ArrowRight", "ArrowRight", "ArrowRight"], modifiers: [.shift])
@@ -615,6 +610,36 @@ private final class Sequence {
             (0...5).allSatisfy { same(s0, s1, $0) },
             ""
         )
+
+        let upStart = grab(s0, 1, 2)
+        editor.move(upStart.x + 1, upStart.y)
+        editor.move(upStart.x, upStart.y)
+        editor.keys(["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"])
+        s1 = editor.snapshot
+        report.verify(
+            "right arrow turns an upward bond clockwise",
+            near(direction(s1, 1, 2), direction(s0, 1, 2) + 5, 0.01)
+                && point(s1, 2).point.x > point(s0, 2).point.x,
+            "\(direction(s1, 1, 2) - direction(s0, 1, 2)) \(point(s1, 2).point.x - point(s0, 2).point.x)"
+        )
+
+        editor.undo()
+        editor.move(downStart.x + 1, downStart.y)
+        editor.move(downStart.x, downStart.y)
+        var monotonic: [Double] = []
+        for _ in 0..<4 {
+            editor.keys(Array(repeating: "ArrowRight", count: 10))
+            monotonic.append(direction(editor.snapshot, 2, 3))
+        }
+        report.verify(
+            "crossing horizontal in one nudge run stays monotonic",
+            monotonic.enumerated().allSatisfy { index, value in
+                near(value, direction(s0, 2, 3) - Double((index + 1) * 10), 0.01)
+            },
+            "\(direction(s0, 2, 3)) \(monotonic)"
+        )
+
+        editor.undo()
 
         let dragStart = grab(s0, 4, 5)
         let bondAngle = direction(s0, 4, 5) * .pi / 180
@@ -770,6 +795,23 @@ private final class Sequence {
                 && kept3.point.x == first3.point.x
                 && kept3.point.y == first3.point.y,
             "\(a3) \(angle(top3.point, second3.point)) \(kept3.point) \(first3.point)"
+        )
+
+        // Downward sprout turn follows the screen direction
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["6"])
+        editor.click(200, 200)
+        s = editor.snapshot
+        let bottomN = s.atoms.max { $0.point.y < $1.point.y }!
+        editor.move(bottomN.point.x, bottomN.point.y)
+        editor.keys([" ", "ArrowRight", "Enter"])
+        s = editor.snapshot
+        let addedN = s.atoms.last!
+        report.verify(
+            "downward Space then ArrowRight moves the sprout rightward",
+            angle(bottomN.point, addedN.point) == 60 && addedN.point.x > bottomN.point.x,
+            "\(angle(bottomN.point, addedN.point)) \(bottomN.point) \(addedN.point)"
         )
 
         // N ring discovery follows the prototype's bounded alternate paths.
@@ -990,26 +1032,21 @@ private final class Sequence {
         editor.click(250, 240)
         editor.click(250, 240)
         report.verify("clicking an atom latches the pen", editor.isPenLatched, editor.modeName)
-        editor.click(250, 262)
+        editor.click(250, 240)
         s = editor.snapshot
         report.verify(
-            "a committing latch click rearms with no hover",
-            editor.isPenLatched && s.atoms.count == 3 && editor.hoverName == "none",
-            "\(s.atoms.count) \(editor.modeName) \(editor.hoverName)"
+            "clicking a latched pen without moving stops the latch",
+            !editor.isPenActive && s.atoms.count == 2,
+            "\(s.atoms.count) \(editor.modeName)"
         )
-        editor.click(250, 262)
-        report.verify(
-            "clicking again stops the latch",
-            !editor.isPenActive && editor.hoverName == "bond",
-            "\(editor.modeName) \(editor.hoverName)"
-        )
-        let beforeLatch = editor.snapshot.labels
-        editor.keys(["n", "Enter"])
+        editor.click(250, 240)
+        editor.move(250, 276)
+        editor.keys(["Enter"])
         s = editor.snapshot
         report.verify(
-            "typing after stopping the latch does not relabel the tip",
-            s.labels == beforeLatch && !editor.isTyping,
-            "\(s.labels) \(editor.modeName)"
+            "Return commits a latched pen",
+            !editor.isPenActive && s.atoms.count == 3,
+            "\(s.atoms.count) \(editor.modeName)"
         )
 
         // R screen thresholds divide by zoom; structural clearances do not.

@@ -150,17 +150,8 @@ public enum Editor {
 
         if case .pen(let pen) = state.mode, pen.phase == .latch {
             penUpdate(point, &state, zoom)
-            guard case .pen(let updated) = state.mode, let tip = updated.nodes.last else { return }
-            let made = updated.newBondCount > 0
             commitPen(&state)
-            if made {
-                startPen(tip, startCreated: nil, at: point, phase: .latch, &state)
-            }
-            if case .pen = state.mode {
-                state.hover = .none
-            } else {
-                state.hover = hit(state, at: point, zoom: zoom)
-            }
+            state.hover = hit(state, at: point, zoom: zoom)
             return
         }
 
@@ -342,6 +333,11 @@ public enum Editor {
                 state.hover = hit(state, at: state.pointer, zoom: zoom)
                 return
             }
+            if case .pen(let pen) = state.mode, pen.phase == .latch {
+                commitPen(&state)
+                state.hover = hit(state, at: state.pointer, zoom: zoom)
+                return
+            }
             commitTyping(&state, zoom)
             return
         }
@@ -351,28 +347,6 @@ public enum Editor {
             typing.attachment += shift ? -1 : 1
             state.mode = .typing(typing)
             return
-        }
-
-        if key == .arrowUp || key == .arrowDown {
-            let stereo: BondStereo = key == .arrowUp ? .wedge : .dash
-            if case .typing(var typing) = state.mode, !typing.segments.isEmpty {
-                let index = typing.segments.count - 1
-                if typing.segments[index].order == .single {
-                    typing.segments[index].stereo =
-                        typing.segments[index].stereo == stereo ? .none : stereo
-                }
-                state.mode = .typing(typing)
-                return
-            }
-            let penActive: Bool
-            if case .pen = state.mode { penActive = true } else { penActive = false }
-            let namingActive: Bool
-            if case .naming = state.mode { namingActive = true } else { namingActive = false }
-            if !penActive, !namingActive, case .bond(let bond) = state.hover {
-                setStereo(bond, stereo, pointer: state.pointer, &state)
-                state.hover = hit(state, at: state.pointer, zoom: zoom)
-                return
-            }
         }
 
         if (key == .arrowLeft || key == .arrowRight), case .typing(var typing) = state.mode, !typing.segments.isEmpty {
