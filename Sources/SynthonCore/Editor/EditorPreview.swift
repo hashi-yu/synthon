@@ -298,7 +298,6 @@ extension Editor {
             for bond in core.bonds {
                 guard let first = idMap[bond.a], let second = idMap[bond.b] else { continue }
                 if let existing = EditorDocument.bondBetween(state.document, first, second) {
-                    pushUndo(&state)
                     setBondOrder(existing.id, order: bond.order, &state)
                 } else {
                     EditorDocument.addBond(&state.document, from: first, to: second, order: bond.order)
