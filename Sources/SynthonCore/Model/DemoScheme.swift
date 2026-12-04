@@ -26,7 +26,7 @@ public enum DemoScheme {
               let bromine = document.molecules[updatedSourceIndex].atoms.last else { return document }
         let anchorLineage = anchor.lineage
         let bromineLineage = bromine.lineage
-        document = DocumentEngine.setAtomKind(document, atom: bromine.id, kind: .element(.Br))
+        document = DocumentEngine.setAtomTokens(document, atom: bromine.id, tokens: ["Br"])
 
         var product = DocumentEngine.clone(document.molecules[updatedSourceIndex])
         let removedAtoms = Set(product.atoms.filter { $0.lineage == bromineLineage }.map(\.id))

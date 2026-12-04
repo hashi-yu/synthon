@@ -302,7 +302,7 @@ final class CoreBehaviorChecks {
         ], "atom menu labels")
         try report.equal(
             action(atomMenu, .n),
-            RadialAction.setAtom(.element(.O)),
+            RadialAction.setAtom(["O"]),
             "atom north sets oxygen"
         )
 
@@ -360,10 +360,10 @@ final class CoreBehaviorChecks {
         try report.check(initialDiff.isEmpty, "unmodified clone has no diff")
 
         let editedAtom = product.atoms[0]
-        let editedDocument = DocumentEngine.setAtomKind(
+        let editedDocument = DocumentEngine.setAtomTokens(
             document,
             atom: editedAtom.id,
-            kind: .element(.O)
+            tokens: ["O"]
         )
         guard let editedProduct = editedDocument.molecule(product.id) else {
             throw CheckFailure("edited product missing")
@@ -460,59 +460,79 @@ final class CoreBehaviorChecks {
     }
 
     private func elementLabels() throws {
-        let carbonLeft = Atom(kind: .element(.C), localPosition: Point2D(x: -36, y: 0))
-        let carbonRight = Atom(kind: .element(.C), localPosition: Point2D(x: 36, y: 0))
-        let oxygen = Atom(kind: .element(.O), localPosition: .zero)
+        let carbonLeft = Atom(localPosition: Point2D(x: -36, y: 0))
+        let carbonRight = Atom(localPosition: Point2D(x: 36, y: 0))
+        let oxygen = Atom(tokens: ["O"], localPosition: .zero)
         let leftMolecule = Molecule(
             atoms: [oxygen, carbonLeft],
             bonds: [Bond(a: oxygen.id, b: carbonLeft.id)]
         )
-        try report.equal(leftMolecule.displayLabel(for: oxygen.id), "OH", "oxygen to the right of bond")
+        try report.equal(leftMolecule.labelText(for: oxygen.id), "OH", "oxygen left of its neighbour")
 
         let rightMolecule = Molecule(
             atoms: [oxygen, carbonRight],
             bonds: [Bond(a: oxygen.id, b: carbonRight.id)]
         )
-        try report.equal(rightMolecule.displayLabel(for: oxygen.id), "HO", "oxygen to the left of bond")
+        try report.equal(rightMolecule.labelText(for: oxygen.id), "HO", "oxygen reverses when its neighbour is to the right")
 
-        let nitrogen = Atom(kind: .element(.N), localPosition: .zero)
+        let nitrogen = Atom(tokens: ["N"], localPosition: .zero)
         let nLeft = Molecule(
             atoms: [nitrogen, carbonLeft],
             bonds: [Bond(a: nitrogen.id, b: carbonLeft.id)]
         )
-        try report.equal(nLeft.displayLabel(for: nitrogen.id), "NH2", "NH2 formatting")
+        try report.equal(nLeft.labelText(for: nitrogen.id), "NH2", "NH2 formatting")
         let nRight = Molecule(
             atoms: [nitrogen, carbonRight],
             bonds: [Bond(a: nitrogen.id, b: carbonRight.id)]
         )
-        try report.equal(nRight.displayLabel(for: nitrogen.id), "H2N", "H2N formatting")
+        try report.equal(nRight.labelText(for: nitrogen.id), "H2N", "H2N formatting")
 
-        try report.equal(leftMolecule.displayLabel(for: carbonLeft.id), "", "bonded carbon label hidden")
-        let isolated = Molecule(atoms: [Atom(kind: .element(.C), localPosition: .zero)])
-        try report.equal(isolated.displayLabel(for: isolated.atoms[0].id), "CH4", "isolated carbon shows methane")
+        try report.equal(leftMolecule.labelText(for: carbonLeft.id), "", "bonded carbon label hidden")
+        let isolated = Molecule(atoms: [Atom(localPosition: .zero)])
+        try report.equal(isolated.labelText(for: isolated.atoms[0].id), "", "bare carbon has no label")
 
-        let measure: (String) -> Double = { Double($0.count) }
-        let oxygenRight = Atom(kind: .element(.O), localPosition: .zero)
-        let carbonOnRight = Atom(kind: .element(.C), localPosition: Point2D(x: 36, y: 0))
-        let leftFacing = Molecule(
-            atoms: [oxygenRight, carbonOnRight],
-            bonds: [Bond(a: oxygenRight.id, b: carbonOnRight.id)]
+        let rightLayout = try unwrap(rightMolecule.labelLayout(for: oxygen.id), "right layout")
+        try report.equal(rightLayout.reversed, true, "right neighbour reverses the groups")
+        try report.equal(rightLayout.anchor, rightLayout.groups.count - 1, "reversed anchor is the last group")
+        let leftLayout = try unwrap(leftMolecule.labelLayout(for: oxygen.id), "left layout")
+        try report.equal(leftLayout.reversed, false, "left neighbour keeps the group order")
+        try report.equal(leftLayout.anchor, 0, "unreversed anchor is the first group")
+
+        let methylEther = Atom(tokens: ["O", "Me"], localPosition: .zero)
+        let etherRight = Molecule(
+            atoms: [methylEther, carbonRight],
+            bonds: [Bond(a: methylEther.id, b: carbonRight.id)]
         )
-        try report.check(
-            leftFacing.labelAxisOffset(for: oxygenRight.id, measure: measure) < 0,
-            "HO shifts left so oxygen stays on the bond axis"
+        let etherLayout = try unwrap(etherRight.labelLayout(for: methylEther.id), "OMe layout")
+        try report.equal(etherLayout.groups.map(\.text), ["Me", "O"], "OMe reverses to MeO")
+        try report.equal(etherLayout.anchor, 1, "MeO anchors on Me")
+
+        let ester = Atom(tokens: ["C", "O", "2", "Et"], localPosition: .zero)
+        let esterMolecule = Molecule(atoms: [ester, carbonRight], bonds: [Bond(a: ester.id, b: carbonRight.id)])
+        let esterLayout = try unwrap(esterMolecule.labelLayout(for: ester.id), "ester layout")
+        try report.equal(
+            esterLayout.groups.map { $0.text + $0.sub },
+            ["Et", "O2", "C"],
+            "CO2Et reverses to EtO2C with a subscript"
         )
 
-        let oxygenLeft = Atom(kind: .element(.O), localPosition: .zero)
-        let carbonOnLeft = Atom(kind: .element(.C), localPosition: Point2D(x: -36, y: 0))
-        let rightFacing = Molecule(
-            atoms: [oxygenLeft, carbonOnLeft],
-            bonds: [Bond(a: oxygenLeft.id, b: carbonOnLeft.id)]
+        let over = Atom(tokens: ["O"], localPosition: .zero)
+        let overA = Atom(localPosition: Point2D(x: -36, y: 0))
+        let overB = Atom(localPosition: Point2D(x: 36, y: 0))
+        let overValent = Molecule(
+            atoms: [over, overA, overB],
+            bonds: [
+                Bond(a: over.id, b: overA.id, order: .double),
+                Bond(a: over.id, b: overB.id, order: .double)
+            ]
         )
-        try report.check(
-            rightFacing.labelAxisOffset(for: oxygenLeft.id, measure: measure) > 0,
-            "OH shifts right so oxygen stays on the bond axis"
-        )
+        let overLayout = try unwrap(overValent.labelLayout(for: over.id), "over-valent layout")
+        try report.equal(overLayout.isOverValent, true, "O with two double bonds is red")
+    }
+
+    private func unwrap<T>(_ value: T?, _ message: String) throws -> T {
+        guard let value else { throw CheckFailure("\(message) missing") }
+        return value
     }
 
     private func svgExport() throws {
@@ -774,11 +794,11 @@ final class CoreBehaviorChecks {
         try report.equal(triple.order, .triple, "triple order applied")
         try report.equal(triple.stereo, .none, "multiple order clears stereo")
 
-        let central = Atom(kind: .element(.C), localPosition: .zero)
-        let left = Atom(kind: .element(.C), localPosition: Point2D(x: -36, y: 0))
-        let right = Atom(kind: .element(.C), localPosition: Point2D(x: 36, y: 0))
-        let top = Atom(kind: .element(.C), localPosition: Point2D(x: 0, y: 36))
-        let oxygen = Atom(kind: .element(.O), localPosition: Point2D(x: 0, y: -36))
+        let central = Atom(localPosition: .zero)
+        let left = Atom(localPosition: Point2D(x: -36, y: 0))
+        let right = Atom(localPosition: Point2D(x: 36, y: 0))
+        let top = Atom(localPosition: Point2D(x: 0, y: 36))
+        let oxygen = Atom(tokens: ["O"], localPosition: Point2D(x: 0, y: -36))
         let shape = Molecule(
             atoms: [central, left, right, top, oxygen],
             bonds: [

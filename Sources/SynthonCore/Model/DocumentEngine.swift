@@ -392,11 +392,11 @@ public enum DocumentEngine {
         return document
     }
 
-    public static func setAtomKind(_ document: Document, atom atomID: AtomID, kind: AtomKind) -> Document {
+    public static func setAtomTokens(_ document: Document, atom atomID: AtomID, tokens: [String]?) -> Document {
         guard let moleculeIndex = document.molecules.firstIndex(where: { $0.atom(atomID) != nil }),
               let atomIndex = document.molecules[moleculeIndex].atomIndex(atomID) else { return document }
         var document = document
-        document.molecules[moleculeIndex].atoms[atomIndex].kind = kind
+        document.molecules[moleculeIndex].atoms[atomIndex].tokens = tokens
         return document
     }
 
@@ -483,10 +483,9 @@ public enum DocumentEngine {
         let atoms = molecule.atoms.map { atom -> Atom in
             let copy = Atom(
                 lineage: atom.lineage,
-                kind: atom.kind,
+                tokens: atom.tokens,
                 localPosition: atom.localPosition,
-                charge: atom.charge,
-                isExplicitLabel: atom.isExplicitLabel
+                charge: atom.charge
             )
             idMap[atom.id] = copy.id
             return copy

@@ -1041,22 +1041,22 @@ final class CanvasNSView: NSView {
             return
         }
 
-        let element: ElementSymbol?
+        let elementTokens: [String]?
         switch key {
-        case "c": element = .C
-        case "o": element = .O
-        case "n": element = .N
-        case "s": element = .S
-        case "f": element = .F
-        case "l": element = .Cl
-        case "b": element = .Br
-        default: element = nil
+        case "c": elementTokens = nil
+        case "o": elementTokens = ["O"]
+        case "n": elementTokens = ["N"]
+        case "s": elementTokens = ["S"]
+        case "f": elementTokens = ["F"]
+        case "l": elementTokens = ["Cl"]
+        case "b": elementTokens = ["Br"]
+        default: elementTokens = nil
         }
 
-        if let element {
+        if ["c", "o", "n", "s", "f", "l", "b"].contains(key) {
             commit(
-                DocumentEngine.setAtomKind(document, atom: atomID, kind: .element(element)),
-                feedback: "Atom → \(element.symbol)"
+                DocumentEngine.setAtomTokens(document, atom: atomID, tokens: elementTokens),
+                feedback: "Atom → \(elementTokens?.joined() ?? "C")"
             )
             return
         }
@@ -1064,7 +1064,7 @@ final class CanvasNSView: NSView {
         switch key {
         case "p":
             commit(
-                DocumentEngine.setAtomKind(document, atom: atomID, kind: .group(.Ph)),
+                DocumentEngine.setAtomTokens(document, atom: atomID, tokens: ["Ph"]),
                 feedback: "Atom → Ph"
             )
         case "a", "5", "6":
@@ -1250,10 +1250,10 @@ final class CanvasNSView: NSView {
         let message: String
 
         switch action {
-        case .setAtom(let kind):
+        case .setAtom(let tokens):
             guard let atomID = context.atomID else { return }
-            updated = DocumentEngine.setAtomKind(document, atom: atomID, kind: kind)
-            message = "Atom → \(kind.label)"
+            updated = DocumentEngine.setAtomTokens(document, atom: atomID, tokens: tokens)
+            message = "Atom → \(tokens?.joined() ?? "C")"
         case .deleteAtom:
             guard let atomID = context.atomID else { return }
             updated = DocumentEngine.deleteAtom(document, atom: atomID)

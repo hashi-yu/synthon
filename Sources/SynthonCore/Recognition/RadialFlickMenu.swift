@@ -17,7 +17,7 @@ public enum RadialContext: Hashable, Codable, Sendable {
 }
 
 public enum RadialAction: Hashable, Codable, Sendable {
-    case setAtom(AtomKind)
+    case setAtom([String]?)
     case deleteAtom
     case setBondOrder(BondOrder)
     case setBondStereo(BondStereo)
@@ -65,14 +65,14 @@ public struct RadialFlickMenu: Hashable, Codable, Sendable {
         switch context {
         case .atom:
             return [
-                RadialSlice(direction: .nw, label: "CO2Et", action: .setAtom(.group(.CO2Et))),
-                RadialSlice(direction: .n, label: "O", action: .setAtom(.element(.O))),
-                RadialSlice(direction: .ne, label: "N", action: .setAtom(.element(.N))),
-                RadialSlice(direction: .e, label: "Ph", action: .setAtom(.group(.Ph))),
-                RadialSlice(direction: .se, label: "NBoc", action: .setAtom(.group(.NBoc))),
+                RadialSlice(direction: .nw, label: "CO2Et", action: .setAtom(Chemistry.tokenize("CO2Et"))),
+                RadialSlice(direction: .n, label: "O", action: .setAtom(["O"])),
+                RadialSlice(direction: .ne, label: "N", action: .setAtom(["N"])),
+                RadialSlice(direction: .e, label: "Ph", action: .setAtom(["Ph"])),
+                RadialSlice(direction: .se, label: "NBoc", action: .setAtom(["N", "Boc"])),
                 RadialSlice(direction: .s, label: "Delete", action: .deleteAtom),
-                RadialSlice(direction: .sw, label: "OTBS", action: .setAtom(.group(.OTBS))),
-                RadialSlice(direction: .w, label: "Cl", action: .setAtom(.element(.Cl)))
+                RadialSlice(direction: .sw, label: "OTBS", action: .setAtom(["O", "TBS"])),
+                RadialSlice(direction: .w, label: "Cl", action: .setAtom(["Cl"]))
             ]
         case .bond:
             return [

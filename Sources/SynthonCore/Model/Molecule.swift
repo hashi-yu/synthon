@@ -75,59 +75,37 @@ public struct Molecule: Identifiable, Codable, Hashable, Sendable {
     }
 
     public func hydrogenCount(for atomID: AtomID) -> Int {
-        guard let atom = atom(atomID), let valence = atom.kind.valence else { return 0 }
+        guard let atom = atom(atomID),
+              let head = atom.tokens?.first,
+              let valence = Chemistry.valence[head] else { return 0 }
         return max(0, valence - bondOrderSum(for: atomID))
     }
 
-    public func neighborDirection(for atomID: AtomID) -> HorizontalDirection? {
-        let neighbors = self.neighbors(of: atomID)
-        guard neighbors.count == 1,
-              let current = atom(atomID),
-              let neighbor = atom(neighbors[0]) else { return nil }
-        let delta = neighbor.localPosition.x - current.localPosition.x
-        if abs(delta) < 1e-6 { return HorizontalDirection.none }
-        return delta < 0 ? .left : .right
+    /// The token label as plain text, with implicit hydrogens resolved. Used by
+    /// tests and by callers that need a single string.
+    public func labelText(for atomID: AtomID) -> String {
+        guard let layout = labelLayout(for: atomID) else { return "" }
+        return layout.groups.map { $0.text + $0.sub }.joined()
     }
 
-    public func displayLabel(for atomID: AtomID) -> String {
-        guard let atom = atom(atomID) else { return "" }
-        switch atom.kind {
-        case .group(let group):
-            return group.text
-        case .element(let element):
-            let hasBonds = degree(of: atomID) > 0
-            return element.displayLabel(
-                hydrogenCount: hydrogenCount(for: atomID),
-                neighborDirection: neighborDirection(for: atomID),
-                isExplicit: atom.isExplicitLabel,
-                hasBonds: hasBonds
-            )
-        }
+    /// The label prepared for drawing: groups, subscripts, reversal, and the
+    /// red-overflow check.
+    public func labelLayout(for atomID: AtomID) -> LabelLayout? {
+        guard let atom = atom(atomID) else { return nil }
+        let neighborAtoms = neighbors(of: atomID).compactMap { self.atom($0) }
+        let dx = neighborAtoms.reduce(0.0) { $0 + ($1.localPosition.x - atom.localPosition.x) }
+        return Chemistry.groups(
+            tokens: atom.tokens,
+            orderSum: bondOrderSum(for: atomID),
+            neighborDX: dx,
+            hasNeighbor: !neighborAtoms.isEmpty
+        )
     }
 
     public func chargeLabel(for atomID: AtomID) -> String {
         guard let charge = atom(atomID)?.charge, charge != 0 else { return "" }
         let magnitude = abs(charge) == 1 ? "" : "\(abs(charge))"
         return magnitude + (charge > 0 ? "+" : "−")
-    }
-
-    /// Keeps the heteroatom glyph on the bond axis instead of centring the whole
-    /// multi-character label on the atom. `measure` returns the rendered width of
-    /// a string in the caller's font.
-    public func labelAxisOffset(
-        for atomID: AtomID,
-        measure: (String) -> Double
-    ) -> Double {
-        guard let atom = atom(atomID),
-              case .element(let element) = atom.kind,
-              let direction = neighborDirection(for: atomID) else { return 0 }
-        let label = displayLabel(for: atomID) + chargeLabel(for: atomID)
-        let delta = max(0, (measure(label) - measure(element.symbol)) / 2)
-        switch direction {
-        case .left: return delta
-        case .right: return -delta
-        case .none: return 0
-        }
     }
 
     public func rings(maxLength: Int = 16) -> [[AtomID]] {

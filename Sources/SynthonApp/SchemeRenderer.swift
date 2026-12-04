@@ -130,22 +130,88 @@ enum SchemeRenderer {
                 halo.stroke()
             }
 
-            var label = molecule.displayLabel(for: atom.id)
-            if label.isEmpty { continue }
+            guard var layout = molecule.labelLayout(for: atom.id) else { continue }
             let charge = molecule.chargeLabel(for: atom.id)
-            if !charge.isEmpty { label += charge }
-
-            let font = Theme.font(size: labelSize)
-            let axisOffset = molecule.labelAxisOffset(for: atom.id) { text in
-                Double((text as NSString).size(withAttributes: [.font: font]).width)
+            if !charge.isEmpty {
+                layout.groups.append(LabelGroup(text: charge))
             }
-            drawText(
-                label,
-                centeredAt: Point2D(x: point.x + axisOffset, y: point.y),
-                size: labelSize,
-                color: Theme.ink,
+            drawGroups(
+                layout,
+                at: point,
+                color: layout.isOverValent ? Theme.crimson : Theme.ink,
+                underline: false,
                 background: options.labelBackground
             )
+        }
+    }
+
+    /// Lays out a token label around its anchor group. Groups before the anchor
+    /// sit to the left, groups after it to the right, and digits become
+    /// subscripts.
+    static func drawGroups(
+        _ layout: LabelLayout,
+        at point: Point2D,
+        color: NSColor,
+        underline: Bool,
+        background: NSColor? = nil
+    ) {
+        guard !layout.groups.isEmpty else { return }
+        let mainFont = Theme.font(size: labelSize)
+        let subFont = Theme.font(size: labelSize * 0.72)
+        let metrics: [(main: CGFloat, sub: CGFloat)] = layout.groups.map { group in
+            let main = (group.text as NSString).size(withAttributes: [.font: mainFont]).width
+            let sub = group.sub.isEmpty
+                ? 0
+                : (group.sub as NSString).size(withAttributes: [.font: subFont]).width
+            return (main, sub)
+        }
+        let anchor = min(max(layout.anchor, 0), layout.groups.count - 1)
+        var x = CGFloat(point.x) - metrics[anchor].main / 2
+        for index in 0..<anchor {
+            x -= metrics[index].main + metrics[index].sub
+        }
+        let startX = x
+
+        if let background {
+            let total = metrics.reduce(CGFloat(0)) { $0 + $1.main + $1.sub }
+            let rect = NSRect(x: startX - 2, y: point.y - 9, width: total + 4, height: 18)
+            background.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
+        }
+
+        for (index, group) in layout.groups.enumerated() {
+            let mainAttributes: [NSAttributedString.Key: Any] = [
+                .font: mainFont,
+                .foregroundColor: color
+            ]
+            let mainString = NSAttributedString(string: group.text, attributes: mainAttributes)
+            let mainSize = mainString.size()
+            mainString.draw(at: NSPoint(
+                x: x,
+                y: point.y - mainSize.height / 2 + 0.5
+            ))
+            x += metrics[index].main
+            if !group.sub.isEmpty {
+                let subString = NSAttributedString(
+                    string: group.sub,
+                    attributes: [.font: subFont, .foregroundColor: color]
+                )
+                let subSize = subString.size()
+                subString.draw(at: NSPoint(
+                    x: x,
+                    y: point.y + 4.5 - subSize.height / 2
+                ))
+                x += metrics[index].sub
+            }
+        }
+
+        if underline {
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: startX, y: point.y + 10))
+            path.line(to: NSPoint(x: x, y: point.y + 10))
+            path.lineWidth = 1.2
+            color.setStroke()
+            path.stroke()
         }
     }
 
