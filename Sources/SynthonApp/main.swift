@@ -43,17 +43,7 @@ if let index = arguments.firstIndex(of: "--snapshot"), index + 1 < arguments.cou
 }
 
 if arguments.contains("--smoke") {
-    _ = NSApplication.shared
-    let document = DemoScheme.makeSuzukiDemo()
-    let layout = SchemeAutoLayout.layout(document).layout
-    let directory = URL(fileURLWithPath: NSTemporaryDirectory())
-        .appendingPathComponent("synthon-smoke", isDirectory: true)
-    let ok = PasteboardExporter.writeSmokeExports(
-        document: document,
-        layout: layout,
-        directory: directory
-    )
-    exit(ok ? 0 : 1)
+    exit(SmokeRunner.run())
 }
 
 let application = NSApplication.shared

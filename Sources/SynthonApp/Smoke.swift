@@ -1,0 +1,395 @@
+import AppKit
+import CoreGraphics
+import SynthonCore
+
+/// Headless smoke run. Every benchmark is drawn by posting real mouse and key
+/// events to a real `CanvasNSView`, then exported and checked.
+enum SmokeRunner {
+    static func run() -> Int32 {
+        var passed = true
+        passed = runBenchmark(
+            name: "N-Boc-4-methoxyindole",
+            draw: drawIndole,
+            expectedAtoms: 11,
+            expectedLabels: ["Boc:1", "N:3", "OMe:1"],
+            expectedBonds: 12,
+            expectedDoubleBonds: 4,
+            expectedTripleBonds: 0,
+            expectedStereo: [],
+            expectedLabelsInSVG: ["Boc", "Me"],
+            extraChecks: nil
+        ) && passed
+        passed = runBenchmark(
+            name: "heptan-3-one",
+            draw: drawHeptanone,
+            expectedAtoms: 8,
+            expectedLabels: ["O:1"],
+            expectedBonds: 7,
+            expectedDoubleBonds: 1,
+            expectedTripleBonds: 0,
+            expectedStereo: [],
+            expectedLabelsInSVG: ["O"],
+            extraChecks: nil
+        ) && passed
+        passed = runBenchmark(
+            name: "trans-4-aminocyclohexanol",
+            draw: drawCyclohexanol,
+            expectedAtoms: 8,
+            expectedLabels: ["N:1", "O:1"],
+            expectedBonds: 8,
+            expectedDoubleBonds: 0,
+            expectedTripleBonds: 0,
+            expectedStereo: [.wedge, .dash],
+            expectedLabelsInSVG: ["N", "O"],
+            extraChecks: { view in
+                let ring = Array(view.atoms.prefix(6))
+                let top = ring.min { $0.point.y < $1.point.y }!
+                let bottom = ring.max { $0.point.y < $1.point.y }!
+                let wedge = view.bonds.first { $0.stereo == .wedge }
+                let dash = view.bonds.first { $0.stereo == .dash }
+                return [
+                    (wedge?.a == top.atom.id, "wedge narrow end at C1"),
+                    (dash?.a == bottom.atom.id, "hash narrow end at C4")
+                ]
+            }
+        ) && passed
+        print(passed ? "SMOKE PASS" : "SMOKE FAIL")
+        return passed ? 0 : 1
+    }
+
+    // MARK: - Benchmarks
+
+    private static func drawIndole(_ canvas: CanvasNSView) {
+        let driver = Driver(canvas)
+        driver.move(430, 330)
+        driver.type("indole")
+        driver.click(430, 330)
+
+        let atoms = DocumentView(canvas.currentDocument).atoms
+        let nitrogen = atoms.first { $0.atom.tokens == ["N"] }!
+        let carbon = atoms.first {
+            $0.atom.tokens == nil && $0.degree == 2 && $0.atom.id != nitrogen.atom.id
+        }!
+
+        driver.move(carbon.point)
+        driver.press(.space)
+        driver.type("ome")
+        driver.press(.returnKey)
+
+        driver.move(nitrogen.point)
+        driver.press(.space)
+        driver.type("boc")
+        driver.press(.returnKey)
+    }
+
+    private static func drawHeptanone(_ canvas: CanvasNSView) {
+        let driver = Driver(canvas)
+        driver.move(260, 470)
+        driver.drag(from: Point2D(x: 260, y: 470), to: Point2D(x: 260 + 36 * 5.6, y: 472))
+
+        let atoms = DocumentView(canvas.currentDocument).atoms.sorted { $0.point.x < $1.point.x }
+        guard atoms.count >= 3 else { return }
+        let carbon3 = atoms[2]
+        driver.move(carbon3.point)
+        driver.press(.equals)
+        driver.type("o")
+        driver.press(.returnKey)
+    }
+
+    private static func drawCyclohexanol(_ canvas: CanvasNSView) {
+        let driver = Driver(canvas)
+        driver.move(430, 330)
+        driver.press(.digit(6))
+        driver.click(430, 330)
+
+        let atoms = DocumentView(canvas.currentDocument).atoms
+        let top = atoms.min { $0.point.y < $1.point.y }!
+        let bottom = atoms.max { $0.point.y < $1.point.y }!
+
+        driver.move(top.point)
+        driver.press(.space)
+        driver.press(.arrowUp)
+        driver.type("oh")
+        driver.press(.returnKey)
+
+        driver.move(bottom.point)
+        driver.press(.space)
+        driver.press(.arrowDown)
+        driver.type("nh2")
+        driver.press(.returnKey)
+    }
+
+    // MARK: - Check and export
+
+    private static func runBenchmark(
+        name: String,
+        draw: (CanvasNSView) -> Void,
+        expectedAtoms: Int,
+        expectedLabels: [String],
+        expectedBonds: Int,
+        expectedDoubleBonds: Int,
+        expectedTripleBonds: Int,
+        expectedStereo: [BondStereo],
+        expectedLabelsInSVG: [String],
+        extraChecks: ((DocumentView) -> [(Bool, String)])?
+    ) -> Bool {
+        _ = NSApplication.shared
+        let canvas = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 760))
+        canvas.layoutSubtreeIfNeeded()
+        draw(canvas)
+
+        let document = canvas.currentDocument
+        let view = DocumentView(document)
+        var ok = true
+
+        func check(_ condition: Bool, _ message: @autoclosure () -> String) {
+            if !condition {
+                print("SMOKE FAIL \(name): \(message())")
+                ok = false
+            }
+        }
+
+        check(view.atoms.count == expectedAtoms, "atoms \(view.atoms.count) expected \(expectedAtoms)")
+        check(view.labels == expectedLabels.sorted(), "labels \(view.labels) expected \(expectedLabels.sorted())")
+        check(view.bonds.count == expectedBonds, "bonds \(view.bonds.count) expected \(expectedBonds)")
+        check(
+            view.bonds.filter { $0.order == .double }.count == expectedDoubleBonds,
+            "double bonds \(view.bonds.filter { $0.order == .double }.count) expected \(expectedDoubleBonds)"
+        )
+        check(
+            view.bonds.filter { $0.order == .triple }.count == expectedTripleBonds,
+            "triple bonds \(view.bonds.filter { $0.order == .triple }.count) expected \(expectedTripleBonds)"
+        )
+        for bond in view.bonds {
+            check(abs(bond.length - 36) < 0.01, "bond length \(bond.length)")
+        }
+        let stereo = view.bonds.compactMap { $0.stereo == .none ? nil : $0.stereo }
+        check(stereo == expectedStereo, "stereo \(stereo) expected \(expectedStereo)")
+        for (condition, message) in extraChecks?(view) ?? [] {
+            check(condition, message)
+        }
+
+        let layout = SchemeAutoLayout.layout(document).layout
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("synthon-smoke", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let slug = name.replacingOccurrences(of: " ", with: "-").lowercased()
+        let svgURL = directory.appendingPathComponent("\(slug).svg")
+        let pdfURL = directory.appendingPathComponent("\(slug).pdf")
+        let pngURL = directory.appendingPathComponent("\(slug).png")
+
+        let svg = SVGExporter.svg(for: document, layout: layout)
+        for label in expectedLabelsInSVG {
+            check(svg.contains(">\(label)<"), "SVG label \(label)")
+        }
+        check(svg.contains("Helvetica Neue"), "SVG font")
+        guard let pdf = PasteboardExporter.pdfData(document: document, layout: layout),
+              let png = PasteboardExporter.pngData(document: document, layout: layout) else {
+            print("SMOKE FAIL \(name): export data missing")
+            return false
+        }
+        do {
+            try svg.write(to: svgURL, atomically: true, encoding: .utf8)
+            try pdf.write(to: pdfURL)
+            try png.write(to: pngURL)
+        } catch {
+            print("SMOKE FAIL \(name): write \(error)")
+            return false
+        }
+
+        if let provider = CGDataProvider(url: pdfURL as CFURL),
+           let pdfDocument = CGPDFDocument(provider) {
+            check(pdfDocument.numberOfPages == 1, "PDF pages \(pdfDocument.numberOfPages)")
+        } else {
+            check(false, "PDF unreadable")
+        }
+
+        if let representation = NSBitmapImageRep(data: png) {
+            var inkPixels = 0
+            let step = 3
+            for y in stride(from: 0, to: representation.pixelsHigh, by: step) {
+                for x in stride(from: 0, to: representation.pixelsWide, by: step) {
+                    guard let color = representation.colorAt(x: x, y: y) else { continue }
+                    if color.brightnessComponent < 0.85 { inkPixels += 1 }
+                }
+            }
+            check(inkPixels > 30, "PNG ink pixels \(inkPixels)")
+            print("SMOKE \(name): \(view.atoms.count) atoms, \(view.bonds.count) bonds, SVG \(svg.utf8.count) bytes, PDF \(pdf.count) bytes, PNG \(png.count) bytes inkPixels=\(inkPixels)")
+        } else {
+            check(false, "PNG unreadable")
+        }
+        return ok
+    }
+}
+
+// MARK: - Synthetic events
+
+private final class Driver {
+    let canvas: CanvasNSView
+
+    init(_ canvas: CanvasNSView) {
+        self.canvas = canvas
+    }
+
+    func move(_ x: Double, _ y: Double) {
+        canvas.mouseMoved(with: mouse(.mouseMoved, NSPoint(x: x, y: y)))
+    }
+
+    func move(_ point: Point2D) {
+        move(point.x, point.y)
+    }
+
+    func click(_ x: Double, _ y: Double) {
+        move(x, y)
+        canvas.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: x, y: y)))
+        canvas.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: x, y: y)))
+    }
+
+    func drag(from: Point2D, to: Point2D) {
+        move(from)
+        canvas.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: from.x, y: from.y)))
+        for step in 1...12 {
+            let t = Double(step) / 12
+            let point = from + (to - from) * t
+            canvas.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: point.x, y: point.y)))
+        }
+        canvas.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: to.x, y: to.y)))
+    }
+
+    func type(_ text: String) {
+        for character in text {
+            press(.letter(character))
+        }
+    }
+
+    func press(_ key: EditorKey) {
+        guard let event = keyEvent(key) else { return }
+        canvas.keyDown(with: event)
+        if case .space = key {
+            if let up = keyEvent(key, type: .keyUp) {
+                canvas.keyUp(with: up)
+            }
+        }
+    }
+
+    private func mouse(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+        let location = canvas.convert(point, to: nil)
+        return NSEvent.mouseEvent(
+            with: type,
+            location: location,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 0,
+            clickCount: type == .leftMouseDragged ? 0 : 1,
+            pressure: type == .mouseMoved ? 0 : 1
+        )!
+    }
+
+    private func keyEvent(_ key: EditorKey, type: NSEvent.EventType = .keyDown) -> NSEvent? {
+        guard let code = keyCode(key) else { return nil }
+        let characters: String
+        switch key {
+        case .letter(let character): characters = String(character)
+        case .digit(let digit): characters = String(digit)
+        case .space: characters = " "
+        case .equals: characters = "="
+        case .hash: characters = "#"
+        case .returnKey: characters = "\r"
+        case .escape: characters = "\u{1b}"
+        case .backspace, .forwardDelete: characters = "\u{7f}"
+        default: characters = ""
+        }
+        return NSEvent.keyEvent(
+            with: type,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: 0,
+            context: nil,
+            characters: characters,
+            charactersIgnoringModifiers: characters,
+            isARepeat: false,
+            keyCode: code
+        )
+    }
+
+    private func keyCode(_ key: EditorKey) -> UInt16? {
+        switch key {
+        case .letter(let character):
+            let map: [Character: UInt16] = [
+                "a": 0, "b": 11, "c": 8, "d": 2, "e": 14, "f": 3, "g": 5, "h": 4,
+                "i": 34, "j": 38, "k": 40, "l": 37, "m": 46, "n": 45, "o": 31,
+                "p": 35, "q": 12, "r": 15, "s": 1, "t": 17, "u": 32, "v": 9,
+                "w": 13, "x": 7, "y": 16, "z": 6
+            ]
+            return map[Character(character.lowercased())]
+        case .digit(let digit):
+            return [0: 29, 1: 18, 2: 19, 3: 20, 4: 21, 5: 23, 6: 22, 7: 26, 8: 28, 9: 25][digit]
+        case .space: return 49
+        case .equals: return 24
+        case .hash: return 20
+        case .returnKey: return 36
+        case .escape: return 53
+        case .backspace: return 51
+        case .forwardDelete: return 117
+        case .tab: return 48
+        case .arrowLeft: return 123
+        case .arrowRight: return 124
+        case .arrowDown: return 125
+        case .arrowUp: return 126
+        }
+    }
+}
+
+// MARK: - Document inspection
+
+private struct AtomRow {
+    var atom: Atom
+    var point: Point2D
+    var degree: Int
+}
+
+private struct BondRow {
+    var a: AtomID
+    var b: AtomID
+    var order: BondOrder
+    var stereo: BondStereo
+    var length: Double
+}
+
+private struct DocumentView {
+    var atoms: [AtomRow] = []
+    var bonds: [BondRow] = []
+
+    init(_ document: Document) {
+        for molecule in document.molecules {
+            atoms.append(contentsOf: molecule.atoms.map { atom in
+                AtomRow(
+                    atom: atom,
+                    point: molecule.worldPosition(of: atom),
+                    degree: molecule.degree(of: atom.id)
+                )
+            })
+            bonds.append(contentsOf: molecule.bonds.compactMap { bond in
+                guard let a = molecule.worldPosition(of: bond.a),
+                      let b = molecule.worldPosition(of: bond.b) else { return nil }
+                return BondRow(
+                    a: bond.a,
+                    b: bond.b,
+                    order: bond.order,
+                    stereo: bond.stereo,
+                    length: a.distance(to: b)
+                )
+            })
+        }
+    }
+
+    var labels: [String] {
+        atoms
+            .filter { ($0.atom.tokens?.joined() ?? "C") != "C" }
+            .map { "\($0.atom.tokens?.joined() ?? "C"):\($0.degree)" }
+            .sorted()
+    }
+}
