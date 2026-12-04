@@ -162,7 +162,7 @@ enum EditorDocument {
 
     static func rings(_ document: Document) -> [RingInfo] {
         document.molecules.flatMap { molecule -> [RingInfo] in
-            molecule.rings(maxLength: 8).compactMap { ids in
+            molecule.rings().compactMap { ids in
                 let polygon = molecule.worldPolygon(ids)
                 guard polygon.count == ids.count, polygon.count >= 3 else { return nil }
                 return RingInfo(ids: ids, polygon: polygon, center: Point2D.centroid(of: polygon))

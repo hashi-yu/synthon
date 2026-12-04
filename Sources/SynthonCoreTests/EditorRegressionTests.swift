@@ -763,9 +763,72 @@ private final class Sequence {
         report.verify(
             "off-axis first substituent still mirrors with nothing moved",
             a3 == -120 && angle(top3.point, second3.point) == -60
-                && abs(kept3.point.x - first3.point.x) < 0.001
-                && abs(kept3.point.y - first3.point.y) < 0.001,
+                && kept3.point.x == first3.point.x
+                && kept3.point.y == first3.point.y,
             "\(a3) \(angle(top3.point, second3.point)) \(kept3.point) \(first3.point)"
+        )
+
+        // N ring discovery follows the prototype's bounded alternate paths.
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["8"])
+        editor.click(200, 200)
+        s = editor.snapshot
+        let eight = Array(s.atoms.suffix(8))
+        let sharedEdge = edgePoint(eight[0], eight[1], 14)
+        editor.keys(["3"])
+        editor.click(sharedEdge.x, sharedEdge.y)
+        s = editor.snapshot
+        report.verify(
+            "fusing a triangle to an eight-ring makes two rings",
+            s.ringSizes == [3, 8],
+            "\(s.rings)"
+        )
+        let sharedMid = Point2D.midpoint(eight[0].point, eight[1].point)
+        let center8 = Point2D(
+            x: eight.map(\.point.x).reduce(0, +) / 8,
+            y: eight.map(\.point.y).reduce(0, +) / 8
+        )
+        editor.move(sharedMid.x, sharedMid.y)
+        editor.keys(["Delete"])
+        editor.move(center8.x, center8.y)
+        s = editor.snapshot
+        report.verify(
+            "erasing the shared bond leaves a nine-membered ring",
+            s.rings == [9] && editor.hoverRing?.count == 9,
+            "\(s.rings) hover \(String(describing: editor.hoverRing?.count))"
+        )
+        editor.click(center8.x, center8.y)
+        s = editor.snapshot
+        report.verify(
+            "clicking inside the nine-membered ring aromatizes it",
+            s.atoms.count == 9 && s.bonds.count == 9
+                && s.bonds.filter { $0.order == .double }.count == 4,
+            "\(s.atoms.count) atoms \(s.bonds.count) bonds \(s.bonds.filter { $0.order == .double }.count) doubles"
+        )
+
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["5"])
+        editor.click(200, 200)
+        s = editor.snapshot
+        let fiveRing = Array(s.atoms.suffix(5))
+        let fiveEdge = edgePoint(fiveRing[2], fiveRing[3], 14)
+        editor.keys(["3"])
+        editor.click(fiveEdge.x, fiveEdge.y)
+        s = editor.snapshot
+        report.verify(
+            "a fused five and three supply only the two shortest rings",
+            s.rings.count == 2 && s.ringSizes == [3, 5],
+            "\(s.rings)"
+        )
+    }
+
+    private func edgePoint(_ a: AtomView, _ b: AtomView, _ offset: Double) -> Point2D {
+        let length = a.point.distance(to: b.point)
+        return Point2D(
+            x: (a.point.x + b.point.x) / 2 + (b.point.y - a.point.y) * offset / length,
+            y: (a.point.y + b.point.y) / 2 - (b.point.x - a.point.x) * offset / length
         )
     }
 
@@ -797,7 +860,10 @@ private struct BondView {
 private struct Snapshot {
     var atoms: [AtomView]
     var bonds: [BondView]
-    var ringSizes: [Int]
+    /// Ring sizes in the prototype's discovery order.
+    var rings: [Int]
+
+    var ringSizes: [Int] { rings.sorted() }
 
     var labels: String {
         atoms
@@ -838,9 +904,14 @@ private final class EditorDriver {
             }
         }
         let rings = state.document.molecules.flatMap { molecule in
-            molecule.rings(maxLength: 8).map(\.count)
-        }.sorted()
-        return Snapshot(atoms: atoms, bonds: bonds, ringSizes: rings)
+            molecule.rings(maxLength: 9).map(\.count)
+        }
+        return Snapshot(atoms: atoms, bonds: bonds, rings: rings)
+    }
+
+    var hoverRing: [AtomID]? {
+        if case .ring(let ids) = state.hover { return ids }
+        return nil
     }
 
     var isPenLatched: Bool {

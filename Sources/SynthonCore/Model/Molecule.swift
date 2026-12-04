@@ -108,8 +108,12 @@ public struct Molecule: Identifiable, Codable, Hashable, Sendable {
         return magnitude + (charge > 0 ? "+" : "−")
     }
 
+    /// The prototype's ring discovery: for each bond, the shortest alternate
+    /// path between its ends, up to eight steps deep, deduplicated by atom set.
+    /// The path is rebuilt backwards from the bond's second atom, so its order
+    /// matches the reference traversal that ring clicks and double-bond phases
+    /// depend on.
     public func rings(maxLength: Int = 16) -> [[AtomID]] {
-        let index = Dictionary(uniqueKeysWithValues: atoms.enumerated().map { ($1.id, $0) })
         var adjacency: [AtomID: [AtomID]] = [:]
         for atom in atoms { adjacency[atom.id] = [] }
         for bond in bonds {
@@ -120,33 +124,38 @@ public struct Molecule: Identifiable, Codable, Hashable, Sendable {
         var found: [[AtomID]] = []
         var seen = Set<Set<AtomID>>()
 
-        for start in atoms {
-            guard let startIndex = index[start.id] else { continue }
-            var path: [AtomID] = [start.id]
-            var visited: Set<AtomID> = [start.id]
-
-            func walk(_ current: AtomID) {
-                for next in adjacency[current] ?? [] {
-                    if next == start.id {
-                        if path.count >= 3, path.count <= maxLength {
-                            let key = Set(path)
-                            if seen.insert(key).inserted { found.append(path) }
+        for bond in bonds {
+            var previous: [AtomID: AtomID] = [:]
+            var queue: [AtomID] = [bond.a]
+            var reached = false
+            for _ in 0..<8 {
+                if queue.isEmpty || reached { break }
+                var next: [AtomID] = []
+                search: for current in queue {
+                    for neighbour in adjacency[current] ?? [] {
+                        if current == bond.a && neighbour == bond.b { continue }
+                        if neighbour == bond.a || previous[neighbour] != nil { continue }
+                        previous[neighbour] = current
+                        if neighbour == bond.b {
+                            reached = true
+                            break search
                         }
-                        continue
+                        next.append(neighbour)
                     }
-                    guard let nextIndex = index[next],
-                          nextIndex > startIndex,
-                          !visited.contains(next),
-                          path.count < maxLength else { continue }
-                    visited.insert(next)
-                    path.append(next)
-                    walk(next)
-                    path.removeLast()
-                    visited.remove(next)
                 }
+                queue = next
             }
+            guard reached else { continue }
 
-            walk(start.id)
+            var path: [AtomID] = []
+            var cursor: AtomID? = bond.b
+            while let id = cursor {
+                path.append(id)
+                if id == bond.a { break }
+                cursor = previous[id]
+            }
+            guard path.count >= 3, path.count <= maxLength else { continue }
+            if seen.insert(Set(path)).inserted { found.append(path) }
         }
         return found
     }
@@ -162,7 +171,7 @@ public struct Molecule: Identifiable, Codable, Hashable, Sendable {
     }
 
     public func ring(containing bondID: BondID) -> [AtomID]? {
-        rings().sorted { $0.count < $1.count }.first { ring in
+        rings().first { ring in
             zip(ring, ring.dropFirst() + [ring[0]]).contains { pair in
                 bond(between: pair.0, and: pair.1)?.id == bondID
             }
