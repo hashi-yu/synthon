@@ -32,7 +32,7 @@ enum SmokeRunner {
             extraChecks: nil
         ) && passed
         passed = runBenchmark(
-            name: "trans-4-aminocyclohexanol",
+            name: "4-aminocyclohexanol",
             draw: drawCyclohexanol,
             expectedAtoms: 8,
             expectedLabels: ["N:1", "O:1"],
@@ -45,6 +45,7 @@ enum SmokeRunner {
         ) && passed
         passed = runBondDragCheck() && passed
         passed = runPlacementCheck() && passed
+        passed = runRolloverCheck() && passed
         print(passed ? "SMOKE PASS" : "SMOKE FAIL")
         return passed ? 0 : 1
     }
@@ -250,6 +251,41 @@ enum SmokeRunner {
         return ok
     }
 
+    /// Space fires on keyDown now. Fast typing can deliver the next key before
+    /// Space's key-up, which must grow a bond rather than replace the atom.
+    private static func runRolloverCheck() -> Bool {
+        _ = NSApplication.shared
+        var ok = true
+        func check(_ condition: Bool, _ message: @autoclosure () -> String) {
+            if !condition {
+                print("SMOKE FAIL rollover: \(message())")
+                ok = false
+            }
+        }
+
+        let canvas = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 760))
+        canvas.layoutSubtreeIfNeeded()
+        let driver = Driver(canvas)
+        driver.move(250, 300)
+        driver.click(250, 300)
+
+        let before = DocumentView(canvas.currentDocument)
+        driver.move(before.atoms[0].point)
+        driver.keyDown(.space)
+        driver.keyDown(.letter("o"))
+        driver.keyUp(.space)
+        driver.press(.returnKey)
+
+        let after = DocumentView(canvas.currentDocument)
+        check(
+            after.atoms.count == before.atoms.count + 1,
+            "atoms \(after.atoms.count) expected \(before.atoms.count + 1)"
+        )
+        check(after.labels == ["O:1"], "labels \(after.labels) expected [O:1]")
+        print("SMOKE rollover: Space keyDown grows an O bond while Space is held")
+        return ok
+    }
+
     // MARK: - Check and export
 
     private static func runBenchmark(
@@ -394,13 +430,20 @@ private final class Driver {
     }
 
     func press(_ key: EditorKey) {
+        keyDown(key)
+        if case .space = key {
+            keyUp(key)
+        }
+    }
+
+    func keyDown(_ key: EditorKey) {
         guard let event = keyEvent(key) else { return }
         canvas.keyDown(with: event)
-        if case .space = key {
-            if let up = keyEvent(key, type: .keyUp) {
-                canvas.keyUp(with: up)
-            }
-        }
+    }
+
+    func keyUp(_ key: EditorKey) {
+        guard let event = keyEvent(key, type: .keyUp) else { return }
+        canvas.keyUp(with: event)
     }
 
     private func mouse(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {

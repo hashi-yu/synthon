@@ -1212,6 +1212,11 @@ private final class Sequence {
         let latchZero = s.atoms[0]
         editor.move(latchZero.point.x, latchZero.point.y)
         editor.click(latchZero.point.x, latchZero.point.y)
+        report.verify(
+            "0-bond latch arms the pen before Enter",
+            editor.isPenLatched,
+            editor.modeName
+        )
         editor.keys(["Enter"])
         s = editor.snapshot
         report.verify(

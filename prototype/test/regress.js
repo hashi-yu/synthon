@@ -222,7 +222,9 @@ await clear(); await move(200,200); await keys(['6']); await click(200,200); s =
 // O zero-bond latch and typed follow-up
 await clear(); await move(200,200); await keys(['1']); await click(200,200); s = await raw();
 const latch0 = s.atoms[0];
-await click(latch0.x,latch0.y); await keys(['Enter']); s = await raw();
+await click(latch0.x,latch0.y); s = await raw();
+ok('0-bond latch arms the pen before Enter', s.pen==='latch', s.pen);
+await keys(['Enter']); s = await raw();
 ok('0-bond latch then Enter exits the pen without adding atoms', s.atoms.length===2 && s.pen===null, [s.atoms.length,s.pen]);
 await clear(); await move(300,300); await keys(['1']); await click(300,300); s = await raw();
 const latchOrigin = s.atoms[0];

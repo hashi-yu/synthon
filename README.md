@@ -52,7 +52,7 @@ Command Line Tools on macOS do not ship XCTest, so the behavioral suite is an ex
 - Molecule, `Option`-drag: duplicate it. `Command`-drag: move it.
 - Drag the `→` handle: create a reaction step. Click an arrow to edit its reagents.
 - `Command`+`Z` / `Shift`+`Command`+`Z`: undo / redo. `Esc`: cancel the current input.
-- Scroll wheel: zoom at the pointer. Middle-drag, or hold `Space` and drag: pan.
+- Scroll wheel: zoom at the pointer. Middle-drag: pan.
 - `Command`+`C`: copy PDF, SVG, PNG, and text. `Command`+`S`: export SVG.
 
 Only `Return` commits typed input. A click elsewhere discards it. A replacement the valence cannot carry is applied and drawn in red. A right-click cancels a pen and does nothing else.

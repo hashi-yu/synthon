@@ -86,7 +86,7 @@ A label is a list of tokens, such as `O` `Me`, or `C` `O` `2` `Et`. The tokenize
 ## Canvas controls
 
 - Scroll wheel: zoom at the pointer.
-- Middle-drag, or hold `Space` and drag: pan. A `Space` tap that starts or extends a bond on an atom is not a pan. Key repeat of `Space` is ignored.
+- Middle-drag: pan. Key repeat of `Space` is ignored.
 - `Command`+`C`: copy PDF, SVG, PNG, and text. `Command`+`S`: export SVG.
 
 ## Reactions and layout
