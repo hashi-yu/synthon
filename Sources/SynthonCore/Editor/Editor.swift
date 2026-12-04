@@ -239,6 +239,8 @@ public enum Editor {
             break
         }
 
+        if case .pressing = state.mode { state.mode = .idle }
+
         if case .pen = state.mode {
             state.hover = .none
         } else {
