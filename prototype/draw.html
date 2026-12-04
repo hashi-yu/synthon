@@ -223,7 +223,7 @@
       }
       const n = opts.length, ang = opts[(((def + seg.turn) % n) + n) % n];
       alts = opts.filter(a => a !== ang).map(a => ({ x: cur.x + L * Math.cos(a), y: cur.y + L * Math.sin(a) }));
-      cur = { x: cur.x + L * Math.cos(ang), y: cur.y + L * Math.sin(ang), order: seg.order };
+      cur = { x: cur.x + L * Math.cos(ang), y: cur.y + L * Math.sin(ang), order: seg.order, stereo: seg.stereo || null };
       pts.push(cur); prevAng = ang;
     });
     return { pts, alts };
@@ -234,6 +234,8 @@
     if (!typing) return null;
     const atom = A(typing.id), parsed = parseTyped(typing.text) || (typing.segs.length ? { label: null, free: 4 } : null);
     if (!atom || !parsed) return null;
+    const core = coreFor(typing.text);
+    if (core) return skeletonPreview(atom, core);
     const fits = parsed.free >= orderSum(atom.id);
     if (!typing.segs.length) return { mode: 'replace', atom, label: parsed.label, bad: !fits };
     const { pts, alts } = chainFrom(atom, typing.segs.length ? typing.segs : [{ order: 1, turn: 0 }]);
@@ -271,7 +273,7 @@
     indole: k => { const r = k.ring(6, true), f = k.fuse(r[1], r[2], 5); k.set(f[2], 'N'); k.dbl(f[3], f[4]); },
     quinoline: k => { const r = k.ring(6, true), f = k.fuse(r[1], r[2], 6); k.set(f[2], 'N'); k.dbl(f[2], f[3]); k.dbl(f[4], f[5]); },
   };
-  const ALIAS = { py: 'pyridine', naph: 'naphthalene', bz: 'benzene' };
+  const ALIAS = { py: 'pyridine', naph: 'naphthalene' };
   const coreCache = {};
   function coreFor(text) {
     const name = ALIAS[text] || text;
@@ -425,6 +427,15 @@
     return ids;
   }
   function applyPlan(plan) { pushUndo(); realizePlan(plan); }
+  function setStereo(id, kind) {
+    const b = doc.bonds.find(x => x.id === id);
+    if (!b) return;
+    pushUndo();
+    const flip = dist(pointer, A(b.b)) < dist(pointer, A(b.a));
+    if (!flip && b.stereo === kind) b.stereo = null;
+    else { if (flip) [b.a, b.b] = [b.b, b.a]; b.order = 1; b.stereo = kind; }
+    version++;
+  }
   function component(seed) {
     const ids = new Set([seed]), queue = [seed];
     while (queue.length) for (const n of neighbors(queue.pop())) if (!ids.has(n.id)) { ids.add(n.id); queue.push(n.id); }
@@ -435,25 +446,67 @@
     if (!grab.moved && grab.copy) {
       const map = new Map();
       [...grab.ids].forEach(id => { const a = A(id), n = addAtom(a.x, a.y); n.label = a.label; map.set(id, n.id); });
-      doc.bonds.filter(b => grab.ids.has(b.a) && grab.ids.has(b.b)).forEach(b => { addBond(map.get(b.a), map.get(b.b)).order = b.order; });
+      doc.bonds.filter(b => grab.ids.has(b.a) && grab.ids.has(b.b)).forEach(b => { const n = addBond(map.get(b.a), map.get(b.b)); n.order = b.order; n.stereo = b.stereo; });
       grab.ids = new Set(map.values());
     }
     grab.moved = true;
     grab.ids.forEach(id => { const a = A(id); a.x += p.x - grab.last.x; a.y += p.y - grab.last.y; });
     grab.last = p; version++;
   }
+  // A named skeleton typed on an atom. With bonds before it, the last chain
+  // atom becomes one of the skeleton's atoms; without, the hovered atom does.
+  function coreAttach(core) {
+    if (core.attach) return core.attach;
+    const of = id => core.bonds.filter(b => b.a === id || b.b === id);
+    core.attach = core.atoms.filter(a => {
+      const bs = of(a.id), el = a.label ? a.label[0] : 'C';
+      return bs.length === 2 && bs.reduce((n, b) => n + b.order, 0) < (FREE[el] || 1);
+    }).map(a => {
+      const nb = of(a.id).map(b => core.atoms.find(x => x.id === (b.a === a.id ? b.b : b.a)));
+      const vx = nb.reduce((n, o) => n + (o.x - a.x) / dist(o, a), 0), vy = nb.reduce((n, o) => n + (o.y - a.y) / dist(o, a), 0);
+      return { id: a.id, out: Math.atan2(-vy, -vx) };
+    });
+    return core.attach;
+  }
+  function skeletonPreview(atom, core) {
+    const att = coreAttach(core);
+    if (!att.length) return null;
+    const pick = att[(((typing.att || 0) % att.length) + att.length) % att.length];
+    let pts = [], alts = [], at = atom, back = null;
+    if (typing.segs.length) {
+      ({ pts, alts } = chainFrom(atom, typing.segs));
+      at = last(pts);
+      const prev = pts.length > 1 ? pts[pts.length - 2] : atom;
+      back = Math.atan2(prev.y - at.y, prev.x - at.x);
+    } else {
+      const nb = neighbors(atom.id);
+      if (nb.length === 1) back = Math.atan2(nb[0].y - atom.y, nb[0].x - atom.x);
+      else if (nb.length > 1) back = idealDirs(atom).ideal[0] + Math.PI;
+    }
+    const th = back == null ? 0 : back - pick.out, o = core.atoms.find(a => a.id === pick.id), c = Math.cos(th), sn = Math.sin(th);
+    const where = new Map(core.atoms.map(a => [a.id, { x: at.x + (a.x - o.x) * c - (a.y - o.y) * sn, y: at.y + (a.x - o.x) * sn + (a.y - o.y) * c }]));
+    return { mode: 'skeleton', atom, core, pick: pick.id, where, pts, alts, count: att.length };
+  }
   function commitTyping() {
     if (!typing) return;
     const pv = typedPreview();
     typing = null; preview = null;
     if (!pv) return;
-    if (pv.mode === 'sprout') {
+    if (pv.mode === 'sprout' || pv.mode === 'skeleton') {
       pushUndo();
       let from = pv.atom.id;
       pv.pts.forEach((q, i) => {
-        const n = addAtom(q.x, q.y); addBond(from, n.id).order = q.order; from = n.id;
-        if (i === pv.pts.length - 1) n.label = pv.label;
+        const n = addAtom(q.x, q.y), b = addBond(from, n.id); b.order = q.order; b.stereo = q.stereo; from = n.id;
+        if (pv.mode === 'sprout' && i === pv.pts.length - 1) n.label = pv.label;
       });
+      if (pv.mode === 'skeleton') {
+        const map = new Map([[pv.pick, from]]);
+        pv.core.atoms.forEach(a => {
+          if (a.id === pv.pick) { A(from).label = a.label; return; }
+          const w = pv.where.get(a.id), n = addAtom(w.x, w.y); n.label = a.label; map.set(a.id, n.id);
+        });
+        pv.core.bonds.forEach(b => { addBond(map.get(b.a), map.get(b.b)).order = b.order; });
+      }
       hot = null; return;
     }
     if (JSON.stringify(pv.label) === JSON.stringify(pv.atom.label)) return;
@@ -598,7 +651,7 @@
       }
     } else if (press && !press.moved) {
       const h = press.h;
-      if (h.kind === 'bond') { pushUndo(); const b = doc.bonds.find(x => x.id === h.bond.id); b.order = b.order % 3 + 1; version++; }
+      if (h.kind === 'bond') { pushUndo(); const b = doc.bonds.find(x => x.id === h.bond.id); b.order = b.order % 3 + 1; b.stereo = null; version++; }
       else if (h.kind === 'ring') { pushUndo(); aromatize(h.ring, true); }
       else if (h.kind === 'stamp') applyPlan(h.plan);
     }
@@ -632,6 +685,19 @@
     if (e.code === 'Enter') {
       if (word) { const core = coreFor(word.text); word = null; if (core) placeCore(core, pointer); hover = hit(pointer); }
       commitTyping(); draw(); return;
+    }
+    if (e.code === 'Tab' && typing && coreFor(typing.text)) {
+      e.preventDefault(); typing.att = (typing.att || 0) + (e.shiftKey ? -1 : 1); draw(); return;
+    }
+    if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+      const kind = e.code === 'ArrowUp' ? 'wedge' : 'hash';
+      if (typing && typing.segs.length) {
+        e.preventDefault();
+        const seg = last(typing.segs);
+        if (seg.order === 1) seg.stereo = seg.stereo === kind ? null : kind;
+        draw(); return;
+      }
+      if (!typing && !pen && !word && hover.kind === 'bond') { e.preventDefault(); setStereo(hover.bond.id, kind); draw(); return; }
     }
     if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && typing && typing.segs.length) {
       e.preventDefault();
@@ -719,12 +785,40 @@
     ctx.font = `14px ${FONT}`;
     return Math.max(9, ctx.measureText(lg.groups[lg.anchor].t).width / 2 + 3.5);
   }
+  function stereoBond(x1, y1, x2, y2, kind) {
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1, nx = -(y2 - y1) / len, ny = (x2 - x1) / len, w = 3.4;
+    if (kind === 'wedge') {
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2 + nx * w, y2 + ny * w); ctx.lineTo(x2 - nx * w, y2 - ny * w); ctx.closePath();
+      ctx.fillStyle = ctx.strokeStyle; ctx.fill(); return;
+    }
+    const n = Math.max(4, Math.round(len / 4.2)), keep = ctx.lineWidth;
+    ctx.lineWidth = 1.1;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, hw = 0.6 + (w - 0.6) * t, x = x1 + (x2 - x1) * t, y = y1 + (y2 - y1) * t;
+      line(x + nx * hw, y + ny * hw, x - nx * hw, y - ny * hw);
+    }
+    ctx.lineWidth = keep;
+  }
+  function ghostMol(core, at) {
+    const pts = core.atoms.map(a => at(a.id)), cx = pts.reduce((n, p) => n + p.x, 0) / pts.length, cy = pts.reduce((n, p) => n + p.y, 0) / pts.length;
+    ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.6;
+    core.bonds.forEach(b => {
+      const a = at(b.a), c = at(b.b); line(a.x, a.y, c.x, c.y);
+      if (b.order === 2) {
+        const mx = (a.x + c.x) / 2 - cx, my = (a.y + c.y) / 2 - cy, m = Math.hypot(mx, my) || 1;
+        const ox = -mx / m * 4.5, oy = -my / m * 4.5, k = 0.18;
+        line(a.x + ox + (c.x - a.x) * k, a.y + oy + (c.y - a.y) * k, c.x + ox - (c.x - a.x) * k, c.y + oy - (c.y - a.y) * k);
+      }
+    });
+    ctx.globalAlpha = 1; ctx.fillStyle = ACCENT; ctx.font = `12px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    core.atoms.forEach(a => { if (a.label) { const p = at(a.id); ctx.fillText(a.label.join(''), p.x + (p.x - cx) * 0.28, p.y + (p.y - cy) * 0.28); } });
+  }
   function drawBond(b) {
     const a = A(b.a), c = A(b.b), len = dist(a, c) || 1;
     const ux = (c.x - a.x) / len, uy = (c.y - a.y) / len, nx = -uy, ny = ux;
     const ta = trimFor(a), tc = trimFor(c);
     const x1 = a.x + ux * ta, y1 = a.y + uy * ta, x2 = c.x - ux * tc, y2 = c.y - uy * tc;
-    if (b.order === 1) { line(x1, y1, x2, y2); return; }
+    if (b.order === 1) { if (b.stereo) stereoBond(x1, y1, x2, y2, b.stereo); else line(x1, y1, x2, y2); return; }
     if (b.order === 3) {
       line(x1, y1, x2, y2);
       [-4, 4].forEach(o => line(x1 + nx * o, y1 + ny * o, x2 + nx * o, y2 + ny * o));
@@ -767,36 +861,26 @@
     drawGroups(lg, atom, bad ? css('--destructive-text', '#dc2626') : live ? ACCENT : INK, live);
   }
   function drawSprout() {
-    const pts = preview.pts, tip = last(pts);
+    const pts = preview.pts, tip = last(pts), skel = preview.mode === 'skeleton';
     let from = preview.atom, fromTrim = trimFor(preview.atom);
-    const lg = groupsOf(preview.label, tip.order, (pts.length > 1 ? pts[pts.length - 2] : preview.atom).x - tip.x, true);
+    const lg = skel || !tip ? null : groupsOf(preview.label, tip.order, (pts.length > 1 ? pts[pts.length - 2] : preview.atom).x - tip.x, true);
     ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.6;
     pts.forEach((q, i) => {
       const len = dist(from, q), ux = (q.x - from.x) / len, uy = (q.y - from.y) / len, tq = i === pts.length - 1 && lg ? 9.5 : 0;
-      const offs = q.order === 2 ? [-2.4, 2.4] : q.order === 3 ? [-4, 0, 4] : [0];
-      offs.forEach(o => line(from.x + ux * fromTrim - uy * o, from.y + uy * fromTrim + ux * o, q.x - ux * tq - uy * o, q.y - uy * tq + ux * o));
+      const x1 = from.x + ux * fromTrim, y1 = from.y + uy * fromTrim, x2 = q.x - ux * tq, y2 = q.y - uy * tq;
+      if (q.order === 1 && q.stereo) stereoBond(x1, y1, x2, y2, q.stereo);
+      else (q.order === 2 ? [-2.4, 2.4] : q.order === 3 ? [-4, 0, 4] : [0]).forEach(o => line(x1 - uy * o, y1 + ux * o, x2 - uy * o, y2 + ux * o));
       from = q; fromTrim = 0;
     });
     if (lg) drawGroups(lg, tip, ACCENT, true);
+    if (skel) ghostMol(preview.core, id => preview.where.get(id));
     ctx.fillStyle = ACCENT; ctx.globalAlpha = 0.4;
     preview.alts.forEach(c => { ctx.beginPath(); ctx.arc(c.x, c.y, 2.2, 0, TAU); ctx.fill(); });
     ctx.globalAlpha = 1;
   }
   function drawWord() {
     const text = word.text, core = coreFor(text), known = coreNames.some(n => n.startsWith(text));
-    if (core) {
-      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.6;
-      const P = id => { const a = core.atoms.find(x => x.id === id); return { x: a.x + pointer.x, y: a.y + pointer.y }; };
-      core.bonds.forEach(b => {
-        const a = P(b.a), c = P(b.b); line(a.x, a.y, c.x, c.y);
-        if (b.order === 2) {
-          const mx = (a.x + c.x) / 2 - pointer.x, my = (a.y + c.y) / 2 - pointer.y, m = Math.hypot(mx, my) || 1;
-          const ox = -mx / m * 4.5, oy = -my / m * 4.5, k = 0.18;
-          line(a.x + ox + (c.x - a.x) * k, a.y + oy + (c.y - a.y) * k, c.x + ox - (c.x - a.x) * k, c.y + oy - (c.y - a.y) * k);
-        }
-      });
-      ctx.globalAlpha = 1;
-    }
+    if (core) ghostMol(core, id => { const a = core.atoms.find(x => x.id === id); return { x: a.x + pointer.x, y: a.y + pointer.y }; });
     ctx.font = `13px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillStyle = core ? ACCENT : known ? INK : css('--destructive-text', '#dc2626');
     ctx.globalAlpha = core ? 1 : 0.7;
@@ -827,10 +911,10 @@
     let t = '';
     if (grab) t = grab.copy ? '離すと複製を置く。Esc でやめる' : '離すと移動を確定。Esc でやめる';
     else if (word) t = coreFor(word.text) ? 'クリックまたは Enter で置く' : '骨格名を入力中（indole, py, naph, quinoline, furan …）';
-    else if (typing) t = preview && preview.mode === 'sprout' ? 'スペースでさらに伸びる。← → で向きが変わる。Enter で確定、Esc でやめる' : '原子を置き換える。Enter で確定、Esc でやめる';
+    else if (typing) t = preview && preview.mode === 'skeleton' ? `骨格をつなぐ。Tab でつなぐ位置が変わる（${preview.count} か所）。Enter で確定` : preview && preview.mode === 'sprout' ? 'スペースで伸びる。← → で向き、↑ ↓ で楔と破線。Enter で確定、Esc でやめる' : '原子を置き換える。Enter で確定、Esc でやめる';
     else if (pen) t = pen.mode === 'latch' ? '動かしてクリックで結合を確定、そのまま次へ。同じ場所をもう一度クリックか Esc で終わる' : '離すと確定。戻ると取り消し';
     else if (hover.kind === 'atom') t = '打つと置き換わる。スペースで結合が生える（n, ␣ome, ␣␣oh, =o, ␣#n）。Delete で消す';
-    else if (hover.kind === 'bond') t = 'クリックで 単 → 二重 → 三重';
+    else if (hover.kind === 'bond') t = 'クリックで 単 → 二重 → 三重。↑ で楔、↓ で破線（細い側はポインタに近い端）';
     else if (hover.kind === 'ring') t = 'クリックで二重結合を入れる / 外す';
     else if (hover.kind === 'stamp') t = `クリックで${ringName}を置く。数字キー 3–8 で員数が変わる` + (hover.how === 'free' ? '。ドラッグなら鎖' : '');
     else t = doc.atoms.length ? '原子から引く / 結合の横をクリック / ⌥ドラッグで複製、⌘ドラッグで移動' : 'クリックで環、ドラッグで鎖、名前を打つと骨格';
@@ -860,7 +944,7 @@
     for (const a of doc.atoms) drawLabel(a);
 
     if (!pen && !word && !typing && hover.kind === 'stamp') drawPlan(hover.plan);
-    if (preview && preview.mode === 'sprout') drawSprout();
+    if (preview && preview.mode !== 'replace') drawSprout();
     if (word) drawWord();
     if (!pen && hover.kind === 'atom' && A(hover.atom.id)) {
       const a = A(hover.atom.id);
@@ -899,7 +983,7 @@
   window.__proto = {
     state: () => ({
       atoms: doc.atoms.map(a => ({ id: a.id, label: a.label ? a.label.join('') : 'C', deg: bondsOf(a.id).length, x: Math.round(a.x), y: Math.round(a.y) })),
-      bonds: doc.bonds.map(b => ({ a: b.a, b: b.b, order: b.order, len: Math.round(dist(A(b.a), A(b.b)) * 10) / 10 })),
+      bonds: doc.bonds.map(b => ({ a: b.a, b: b.b, order: b.order, stereo: b.stereo || null, len: Math.round(dist(A(b.a), A(b.b)) * 10) / 10 })),
       rings: rings().rings.map(r => r.length), ringN, ringArom, pen: pen ? pen.mode : null, hover: hover.kind + (hover.how ? ':' + hover.how : ''), pointer: { x: Math.round(pointer.x), y: Math.round(pointer.y) }, word: word ? word.text : null, typing: typing ? typing.text : null,
     }),
   };
