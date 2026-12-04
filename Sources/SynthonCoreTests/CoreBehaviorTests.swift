@@ -14,6 +14,9 @@ final class CoreBehaviorChecks {
         report.run("scheme auto layout expands arrows and shifts downstream molecules") {
             try self.schemeLayout()
         }
+        report.run("scheme layout never moves a placed or duplicated molecule") {
+            try self.staticMoleculesStayPut()
+        }
         report.run("token labels format implicit hydrogens, subscripts and reversal") {
             try self.elementLabels()
         }
@@ -180,6 +183,41 @@ final class CoreBehaviorChecks {
         try report.close(updatedProduct.boundingBox.midY, updatedArrow.start.y, accuracy: 0.5, "product vertically centred on the arrow")
         try report.equal(updatedLayout.compoundNumbers[sourceID], 1, "source is compound 1")
         try report.equal(updatedLayout.compoundNumbers[productID], 2, "product is compound 2")
+    }
+
+    private func staticMoleculesStayPut() throws {
+        let placed = Point2D(x: 120, y: 80)
+        var document = DocumentEngine.addRing(Document(), at: placed, size: 6, aromatic: true)
+        guard let molecule = document.molecules.first else {
+            throw CheckFailure("placed molecule missing")
+        }
+        let originalOrigin = molecule.origin
+        let originalAtoms = molecule.atoms.map { molecule.worldPosition(of: $0) }
+        let laidOut = SchemeAutoLayout.layout(document)
+        try report.equal(laidOut.document.molecules[0].origin, originalOrigin, "placed ring origin unchanged")
+        try report.equal(
+            laidOut.document.molecules[0].atoms.map { laidOut.document.molecules[0].worldPosition(of: $0) },
+            originalAtoms,
+            "placed ring atom positions unchanged"
+        )
+
+        let copy = DocumentEngine.clone(molecule)
+        let offset = Point2D(x: 240, y: 90)
+        var duplicated = copy
+        duplicated.origin += offset
+        document.molecules.append(duplicated)
+        let duplicateWorld = duplicated.atoms.map { duplicated.worldPosition(of: $0) }
+        let after = SchemeAutoLayout.layout(document)
+        try report.equal(
+            after.document.molecules[1].origin,
+            originalOrigin + offset,
+            "duplicate origin unchanged"
+        )
+        try report.equal(
+            after.document.molecules[1].atoms.map { after.document.molecules[1].worldPosition(of: $0) },
+            duplicateWorld,
+            "duplicate atom positions unchanged"
+        )
     }
 
     private func elementLabels() throws {
