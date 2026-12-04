@@ -120,15 +120,18 @@ private final class Sequence {
         )
 
         let maxX = s.atoms.map(\.point.x).max() ?? 0
-        let fuseY = (s.atoms.map(\.point.y).min() ?? 0) + 24
-        editor.move(maxX + 18, fuseY)
+        // The prototype samples this edge at the ring's mid height. Swift's
+        // reaction handle sits over that point, so shift 12 pt down the same
+        // vertical edge to keep the reference path.
+        let fuseY = 200.0 - 12
+        editor.move(maxX + 18 * DocumentEngine.structuralScale, fuseY)
         editor.keys(["5"])
-        editor.click(maxX + 18, fuseY)
+        editor.click(maxX + 18 * DocumentEngine.structuralScale, fuseY)
         s = editor.snapshot
         report.verify(
             "5 then click fuses a five-ring",
-            s.atoms.count == 9 && s.ringSizes == [5, 6],
-            "\(s.atoms.count) atoms rings \(s.ringSizes)"
+            s.atoms.count == 9 && s.rings == [6, 5],
+            "\(s.atoms.count) atoms rings \(s.rings)"
         )
 
         let five = s.atoms.suffix(3)
@@ -160,11 +163,10 @@ private final class Sequence {
         editor.move(330 + 36 * 4.4, 332)
         editor.up(330 + 36 * 4.4, 332)
         s = editor.snapshot
-        let lengths = Set(s.bonds.map { Int($0.length.rounded()) })
         report.verify(
             "drag lays a zigzag chain",
-            s.atoms.count == 16 && lengths == [36],
-            "\(s.atoms.count) atoms lengths \(lengths)"
+            s.atoms.count == 16 && s.bonds.allSatisfy { abs($0.length - 36) < 0.1 },
+            "\(s.atoms.count) atoms lengths \(s.bonds.map(\.length))"
         )
 
         let chain = Array(s.atoms.suffix(6)).sorted { $0.point.x < $1.point.x }
@@ -201,7 +203,7 @@ private final class Sequence {
         s = editor.snapshot
         report.verify(
             "click without moving ends the pen",
-            s.atoms.count == 18 && !editor.isPenLatched,
+            s.atoms.count == 18 && editor.modeName == "idle",
             "\(s.atoms.count) \(editor.modeName)"
         )
 
@@ -235,13 +237,14 @@ private final class Sequence {
         )
 
         editor.move(chain[4].point.x, chain[4].point.y)
-        editor.keys(["-", "Escape"])
+        editor.keys(["-"])
         s = editor.snapshot
         report.verify(
             "- no longer starts a bond",
             s.atoms.count == 20 && !editor.isTyping,
             "\(s.atoms.count) \(editor.modeName)"
         )
+        editor.keys(["Escape"])
 
         editor.move(chain[4].point.x, chain[4].point.y)
         editor.keys([" ", " ", "o", "h", "Enter"])
@@ -263,12 +266,14 @@ private final class Sequence {
         )
 
         // D enter only
+        // The editor is a pure reducer: no timer exists, so elapsed time cannot
+        // commit anything. The prototype's timeout only clears a half-typed name.
         editor.move(chain[1].point.x, chain[1].point.y)
         editor.keys([" "])
         s = editor.snapshot
         report.verify(
             "waiting does not commit",
-            s.atoms.count == 23 && editor.isTyping,
+            s.atoms.count == 23 && editor.modeName == "typing",
             "\(s.atoms.count) \(editor.modeName)"
         )
 
@@ -434,14 +439,13 @@ private final class Sequence {
         editor.move(bottom.point.x, bottom.point.y)
         editor.keys([" ", "p", "y", "Enter"])
         s = editor.snapshot
-        let lengthsAfterPyridine = Set(s.bonds.map { Int($0.length.rounded()) })
         report.verify(
             "space py attaches pyridine by one bond",
             s.atoms.count == n1 + 6
                 && s.ringSizes == [6, 6]
                 && s.labels.contains("N:2")
-                && lengthsAfterPyridine == [36],
-            "\(s.atoms.count) atoms rings \(s.ringSizes) \(s.labels) lengths \(lengthsAfterPyridine)"
+                && s.bonds.allSatisfy { abs($0.length - 36) < 0.1 },
+            "\(s.atoms.count) atoms rings \(s.ringSizes) \(s.labels) lengths \(s.bonds.map(\.length))"
         )
 
         let nitrogenA = s.atoms.first { $0.label == "N" }!
