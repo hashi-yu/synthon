@@ -255,7 +255,7 @@ extension Editor {
         for index in ids.indices {
             let next = ids[(index + 1) % ids.count]
             if EditorDocument.bondBetween(state.document, ids[index], next) == nil {
-                EditorDocument.addBond(&state.document, from: ids[index], to: next)
+                EditorDocument.addBond(&state.document, from: ids[index], to: next, order: plan.order ?? .single)
             }
         }
         if plan.aromatic {

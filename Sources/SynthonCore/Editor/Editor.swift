@@ -7,8 +7,7 @@ public enum Editor {
             state.document,
             at: point,
             zoom: max(zoom, 0.01),
-            ringSize: state.ringSize,
-            ringAromatic: state.ringAromatic
+            placement: state.placement
         )
     }
 
@@ -461,13 +460,23 @@ public enum Editor {
             state.mode = .typing(typing)
             return
         }
-        guard (3...8).contains(digit) else { return }
-        if digit == 6 {
-            state.ringAromatic = state.ringSize == 6 ? !state.ringAromatic : true
-            state.ringSize = 6
-        } else {
-            state.ringSize = digit
-            state.ringAromatic = false
+        switch digit {
+        case 1:
+            state.placement = .bond(.single)
+        case 2:
+            state.placement = .bond(.double)
+        case 3...8:
+            if digit == 6 {
+                if case .ring(size: 6, aromatic: false) = state.placement {
+                    state.placement = .ring(size: 6, aromatic: true)
+                } else {
+                    state.placement = .ring(size: 6, aromatic: false)
+                }
+            } else {
+                state.placement = .ring(size: digit, aromatic: false)
+            }
+        default:
+            return
         }
         if case .pen = state.mode { return }
         state.hover = hit(state, at: state.pointer, zoom: zoom)

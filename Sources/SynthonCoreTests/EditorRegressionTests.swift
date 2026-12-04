@@ -1,7 +1,7 @@
 import Foundation
 import SynthonCore
 
-/// The 47 behavior cases from `prototype/test/regress.js`, driven through the
+/// The 63 behavior cases from `prototype/test/regress.js`, driven through the
 /// same editor entry point the app uses.
 final class EditorRegressionChecks {
     let report = TestReporter()
@@ -23,9 +23,96 @@ private final class Sequence {
     }
 
     func run() {
-        // A place
-        editor.click(150, 200)
+        // A0 placement setting
+        editor.clear()
+        editor.click(200, 200)
         var s = editor.snapshot
+        report.verify(
+            "default click places one single bond",
+            s.atoms.count == 2 && s.bonds.count == 1
+                && s.bonds[0].order == .single
+                && Int(s.bonds[0].length.rounded()) == 36,
+            "\(s.atoms.count) atoms \(s.bonds.count) bonds \(s.bonds.map(\.order))"
+        )
+        report.verify(
+            "default bond points 30 degrees above horizontal",
+            angle(s.atoms[0].point, s.atoms[1].point) == -30
+                && abs(s.atoms[0].point.x - 200) < 1
+                && abs(s.atoms[0].point.y - 200) < 1,
+            "\(s.atoms[0].point) \(s.atoms[1].point)"
+        )
+
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["2"])
+        editor.click(200, 200)
+        s = editor.snapshot
+        report.verify(
+            "2 then click places a double bond",
+            s.atoms.count == 2 && s.bonds.count == 1 && s.bonds[0].order == .double,
+            "\(s.bonds.map(\.order))"
+        )
+
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["6"])
+        editor.click(200, 200)
+        s = editor.snapshot
+        report.verify(
+            "6 once places cyclohexane",
+            s.atoms.count == 6 && s.ringSizes == [6] && s.bonds.allSatisfy { $0.order == .single },
+            "\(s.atoms.count) atoms rings \(s.ringSizes) \(s.bonds.map(\.order))"
+        )
+
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["1", "6", "6"])
+        editor.click(200, 200)
+        s = editor.snapshot
+        report.verify(
+            "6 twice places benzene",
+            s.atoms.count == 6 && s.ringSizes == [6]
+                && s.bonds.filter { $0.order == .double }.count == 3,
+            "\(s.atoms.count) atoms rings \(s.ringSizes) \(s.bonds.map(\.order))"
+        )
+
+        let ringCount = s.atoms.count
+        let firstBond = s.bonds[0]
+        let firstAtom = s.atoms.first { $0.id == firstBond.a }!
+        let secondAtom = s.atoms.first { $0.id == firstBond.b }!
+        let centerX = s.atoms.map(\.point.x).reduce(0, +) / Double(s.atoms.count)
+        let centerY = s.atoms.map(\.point.y).reduce(0, +) / Double(s.atoms.count)
+        let midX = (firstAtom.point.x + secondAtom.point.x) / 2
+        let midY = (firstAtom.point.y + secondAtom.point.y) / 2
+        var normalX = -(secondAtom.point.y - firstAtom.point.y) / firstBond.length
+        var normalY = (secondAtom.point.x - firstAtom.point.x) / firstBond.length
+        if (midX - centerX) * normalX + (midY - centerY) * normalY < 0 {
+            normalX = -normalX
+            normalY = -normalY
+        }
+        let besideX = midX + normalX * 14
+        let besideY = midY + normalY * 14
+        editor.keys(["1"])
+        editor.move(besideX, besideY)
+        report.verify(
+            "bond setting shows no preview beside a bond",
+            editor.hoverName == "none",
+            editor.hoverName
+        )
+        editor.click(besideX, besideY)
+        s = editor.snapshot
+        report.verify(
+            "bond setting click beside a bond does nothing",
+            s.atoms.count == ringCount,
+            "\(s.atoms.count)"
+        )
+
+        // A place
+        editor.clear()
+        editor.move(150, 200)
+        editor.keys(["6", "6"])
+        editor.click(150, 200)
+        s = editor.snapshot
         report.verify(
             "click places benzene",
             s.atoms.count == 6 && s.ringSizes == [6] && s.bonds.filter { $0.order == .double }.count == 3,
@@ -290,7 +377,7 @@ private final class Sequence {
         // I stereo
         editor.clear()
         editor.move(200, 200)
-        editor.keys(["6"])
+        editor.keys(["6", "6"])
         editor.click(200, 200)
         s = editor.snapshot
         let tp = s.atoms.min { $0.point.y < $1.point.y }!
@@ -572,6 +659,114 @@ private final class Sequence {
             } && s1.atoms.count == s.atoms.count,
             ""
         )
+
+        func degrees(_ radians: Double) -> Int {
+            var value = radians * 180 / .pi
+            value = value.truncatingRemainder(dividingBy: 360)
+            if value > 180 { value -= 360 }
+            if value <= -180 { value += 360 }
+            return Int(value.rounded())
+        }
+
+        // L make room for a second substituent
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["3", "6"])
+        editor.click(200, 200)
+        s = editor.snapshot
+        let top2 = s.atoms.min { $0.point.y < $1.point.y }!
+        editor.move(top2.point.x, top2.point.y)
+        editor.keys([" ", "Enter"])
+        s = editor.snapshot
+        let first2 = s.atoms.last!
+        let before2 = angle(top2.point, first2.point)
+        report.verify("first substituent sits on the outward axis", before2 == -90, "\(before2)")
+
+        editor.move(top2.point.x, top2.point.y)
+        editor.keys([" "])
+        let room = editor.roomPreview
+        report.verify(
+            "second Space preview makes room",
+            room.map { degrees($0.angle) == -120 && degrees($0.newAngle) == -60 } ?? false,
+            String(describing: room.map { (degrees($0.angle), degrees($0.newAngle)) })
+        )
+
+        editor.keys(["Enter"])
+        s = editor.snapshot
+        let firstMoved = s.atoms.first { $0.id == first2.id }!
+        let second2 = s.atoms.last!
+        report.verify(
+            "second Space on a ring atom gives outward-30 and outward+30",
+            angle(top2.point, firstMoved.point) == -120 && angle(top2.point, second2.point) == -60,
+            "[\(angle(top2.point, firstMoved.point)), \(angle(top2.point, second2.point))]"
+        )
+        report.verify(
+            "the first substituent moves to make room",
+            firstMoved.point.distance(to: first2.point) > 1,
+            "\(first2.point) \(firstMoved.point)"
+        )
+
+        editor.undo()
+        s = editor.snapshot
+        let restored = s.atoms.first { $0.id == first2.id }!
+        report.verify(
+            "one undo removes the new bond and restores the first",
+            s.atoms.count == 7
+                && !s.atoms.contains { $0.id == second2.id }
+                && angle(top2.point, restored.point) == -90,
+            "\(s.atoms.count) \(angle(top2.point, restored.point))"
+        )
+
+        editor.move(top2.point.x, top2.point.y)
+        editor.keys([" "])
+        editor.keys(["ArrowRight"])
+        report.verify(
+            "turning the new bond with an arrow restores the first",
+            editor.roomPreview == nil,
+            String(describing: editor.roomPreview)
+        )
+        editor.keys(["Enter"])
+        s = editor.snapshot
+        let firstAfter = s.atoms.first { $0.id == first2.id }!
+        let turned = s.atoms.last!
+        report.verify(
+            "turned bond leaves the first on the outward axis",
+            angle(top2.point, firstAfter.point) == -90
+                && angle(top2.point, turned.point) != -120
+                && angle(top2.point, turned.point) != -60,
+            "\(angle(top2.point, firstAfter.point)) \(angle(top2.point, turned.point))"
+        )
+
+        // M off-axis first substituent keeps the mirror rule
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["3", "6"])
+        editor.click(200, 200)
+        s = editor.snapshot
+        let top3 = s.atoms.min { $0.point.y < $1.point.y }!
+        editor.move(top3.point.x, top3.point.y)
+        editor.keys([" ", "ArrowLeft", "Enter"])
+        s = editor.snapshot
+        let first3 = s.atoms.last!
+        let a3 = angle(top3.point, first3.point)
+        editor.move(top3.point.x, top3.point.y)
+        editor.keys([" "])
+        report.verify(
+            "off-axis first substituent makes no room",
+            editor.roomPreview == nil,
+            String(describing: editor.roomPreview)
+        )
+        editor.keys(["Enter"])
+        s = editor.snapshot
+        let second3 = s.atoms.last!
+        let kept3 = s.atoms.first { $0.id == first3.id }!
+        report.verify(
+            "off-axis first substituent still mirrors with nothing moved",
+            a3 == -120 && angle(top3.point, second3.point) == -60
+                && abs(kept3.point.x - first3.point.x) < 0.001
+                && abs(kept3.point.y - first3.point.y) < 0.001,
+            "\(a3) \(angle(top3.point, second3.point)) \(kept3.point) \(first3.point)"
+        )
     }
 
     private func angle(_ from: Point2D, _ to: Point2D) -> Int {
@@ -672,6 +867,14 @@ private final class EditorDriver {
 
     var tunePreview: TunePreview? {
         Editor.preview(state, zoom: zoom).tune
+    }
+
+    var roomPreview: RoomPreview? {
+        Editor.preview(state, zoom: zoom).room
+    }
+
+    var hoverName: String {
+        state.hover.kindName
     }
 
     func send(_ event: EditorEvent) {

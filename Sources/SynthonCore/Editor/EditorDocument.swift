@@ -316,14 +316,13 @@ enum EditorGeometry {
         bond bondID: BondID,
         point: Point2D,
         document: Document,
-        ringSize: Int,
-        ringAromatic: Bool,
+        placement: Placement,
         zoom: Double
     ) -> RingPlan? {
+        guard case .ring(let n, let aromatic) = placement else { return nil }
         guard let bond = EditorDocument.bond(document, bondID),
               let a = EditorDocument.worldPosition(document, bond.a),
               let b = EditorDocument.worldPosition(document, bond.b) else { return nil }
-        let n = ringSize
         let midpoint = Point2D.midpoint(a, b)
         let length = distance(a, b)
         guard length > 1e-9 else { return nil }
@@ -342,8 +341,8 @@ enum EditorGeometry {
         return plan(
             from: vertices,
             document: document,
-            ringSize: ringSize,
-            ringAromatic: ringAromatic,
+            ringSize: n,
+            ringAromatic: aromatic,
             zoom: zoom
         )
     }
@@ -352,11 +351,10 @@ enum EditorGeometry {
         tip: Point2D,
         neighbor: Point2D,
         document: Document,
-        ringSize: Int,
-        ringAromatic: Bool,
+        placement: Placement,
         zoom: Double
     ) -> RingPlan? {
-        let n = ringSize
+        guard case .ring(let n, let aromatic) = placement else { return nil }
         let radius = DocumentEngine.bondLength / (2 * sin(.pi / Double(n)))
         let d = distance(tip, neighbor)
         guard d > 1e-9 else { return nil }
@@ -368,8 +366,8 @@ enum EditorGeometry {
         return plan(
             from: vertices,
             document: document,
-            ringSize: ringSize,
-            ringAromatic: ringAromatic,
+            ringSize: n,
+            ringAromatic: aromatic,
             zoom: zoom
         )
     }
@@ -377,20 +375,29 @@ enum EditorGeometry {
     static func freePlan(
         point: Point2D,
         document: Document,
-        ringSize: Int,
-        ringAromatic: Bool,
+        placement: Placement,
         zoom: Double
     ) -> RingPlan? {
-        let n = ringSize
+        guard case .ring(let n, let aromatic) = placement else { return nil }
         let radius = DocumentEngine.bondLength / (2 * sin(.pi / Double(n)))
         let start = Point2D(x: point.x, y: point.y - radius)
         let vertices = polygon(center: point, start: start, step: twoPi / Double(n), count: n)
         return plan(
             from: vertices,
             document: document,
-            ringSize: ringSize,
-            ringAromatic: ringAromatic,
+            ringSize: n,
+            ringAromatic: aromatic,
             zoom: zoom
+        )
+    }
+
+    /// One standard bond from the pointer, 30° above the horizontal on screen.
+    static func bondPlan(point: Point2D, order: BondOrder) -> RingPlan {
+        let end = EditorGeometry.point(point, angle: EditorGeometry.radians(-30), length: DocumentEngine.bondLength)
+        return RingPlan(
+            vertices: [RingVertex(point: point), RingVertex(point: end)],
+            aromatic: false,
+            order: order
         )
     }
 
@@ -484,7 +491,7 @@ enum EditorGeometry {
 
     // MARK: - Hit
 
-    static func hit(_ document: Document, at point: Point2D, zoom: Double, ringSize: Int, ringAromatic: Bool) -> EditorHit {
+    static func hit(_ document: Document, at point: Point2D, zoom: Double, placement: Placement) -> EditorHit {
         if let atom = nearestAtom(document, to: point, within: 11 / zoom) {
             return .atom(atom.id)
         }
@@ -502,6 +509,26 @@ enum EditorGeometry {
             return .reactionArrow(arrow)
         }
 
+        if case .bond(let order) = placement {
+            if let tip = nearestAtom(document, to: point, within: 62 / zoom),
+               let tipPoint = EditorDocument.worldPosition(document, tip.id) {
+                let neighbors = EditorDocument.neighbors(document, tip.id)
+                if neighbors.count == 1,
+                   let neighborPoint = EditorDocument.worldPosition(document, neighbors[0]) {
+                    let beyond = (point.x - tipPoint.x) * (tipPoint.x - neighborPoint.x)
+                        + (point.y - tipPoint.y) * (tipPoint.y - neighborPoint.y) > 0
+                    if beyond { return .none }
+                }
+            }
+            if nearestBond(document, to: point, within: 46 / zoom, interiorOnly: false) != nil {
+                return .none
+            }
+            if nearestAtom(document, to: point, within: DocumentEngine.bondLength * 1.5) == nil {
+                return .stamp(bondPlan(point: point, order: order), .free)
+            }
+            return .none
+        }
+
         let tip = nearestAtom(document, to: point, within: 62 / zoom)
         let side = nearestBond(document, to: point, within: 46 / zoom, interiorOnly: true)
         if let tip, let tipPoint = EditorDocument.worldPosition(document, tip.id) {
@@ -515,8 +542,7 @@ enum EditorGeometry {
                         tip: tipPoint,
                         neighbor: neighborPoint,
                         document: document,
-                        ringSize: ringSize,
-                        ringAromatic: ringAromatic,
+                        placement: placement,
                         zoom: zoom
                     ) {
                         return .stamp(plan, .vertex)
@@ -529,8 +555,7 @@ enum EditorGeometry {
                 bond: side.bond.id,
                 point: point,
                 document: document,
-                ringSize: ringSize,
-                ringAromatic: ringAromatic,
+                placement: placement,
                 zoom: zoom
             ) {
                 return .stamp(plan, .fused)
@@ -540,8 +565,7 @@ enum EditorGeometry {
             if let plan = freePlan(
                 point: point,
                 document: document,
-                ringSize: ringSize,
-                ringAromatic: ringAromatic,
+                placement: placement,
                 zoom: zoom
             ) {
                 return .stamp(plan, .free)

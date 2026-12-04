@@ -14,7 +14,7 @@ extension CanvasNSView {
 
         let suppressed = replacedAtom()
         SchemeRenderer.draw(
-            document: editor.document,
+            document: preview.room?.document ?? editor.document,
             layout: schemeLayout,
             options: RenderOptions(
                 showDiff: showDiff,
@@ -74,7 +74,7 @@ extension CanvasNSView {
             ]
         )
         let subtitle = NSAttributedString(
-            string: "Click for a ring · drag for a chain · type a name for a skeleton",
+            string: "Click to place a \(editor.placement.name) · drag for a chain · type a name for a skeleton",
             attributes: [
                 .font: Theme.font(size: 12),
                 .foregroundColor: Theme.slate.withAlphaComponent(0.8)
@@ -146,6 +146,29 @@ extension CanvasNSView {
 
     private func drawRingPlan(_ plan: RingPlan) {
         let vertices = plan.vertices
+        if let order = plan.order, vertices.count == 2 {
+            let a = vertices[0].point
+            let b = vertices[1].point
+            let length = (b - a).length
+            guard length > 1e-9 else { return }
+            let unit = (b - a) / length
+            let normal = Point2D(x: -unit.y, y: unit.x)
+            let offsets: [Double]
+            switch order {
+            case .single: offsets = [0]
+            case .double: offsets = [-2.4, 2.4]
+            case .triple: offsets = [-4, 0, 4]
+            }
+            for offset in offsets {
+                strokeLine(
+                    a + normal * offset,
+                    b + normal * offset,
+                    color: Theme.cobalt.withAlphaComponent(0.55),
+                    width: 1.5 / Double(zoom)
+                )
+            }
+            return
+        }
         guard vertices.count >= 3 else { return }
         let center = Point2D.centroid(of: vertices.map(\.point))
         Theme.cobalt.withAlphaComponent(0.55).setStroke()
@@ -253,7 +276,7 @@ extension CanvasNSView {
                 color: bad ? Theme.crimson : Theme.cobalt,
                 underline: true
             )
-        case .sprout(let atom, let points, let alternatives, _, let labelLayout):
+        case .sprout(let atom, let points, let alternatives, _, let labelLayout, _):
             drawTypedChain(atom: atom, points: points, alternatives: alternatives, layout: labelLayout)
         case .skeleton(let atom, let core, _, let wherePoints, let points, let alternatives, _):
             drawTypedChain(atom: atom, points: points, alternatives: alternatives, layout: nil)
