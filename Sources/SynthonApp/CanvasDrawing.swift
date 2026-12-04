@@ -32,6 +32,7 @@ extension CanvasNSView {
         drawTypedPreview()
         drawPenPreview()
         drawNamingPreview()
+        drawTunePreview()
         drawHotAtom()
         drawReactionDrag()
 
@@ -372,6 +373,63 @@ extension CanvasNSView {
                 color: Theme.cobalt,
                 centered: true
             )
+        }
+    }
+
+    // MARK: - Bond tune
+
+    private func drawTunePreview() {
+        guard let tune = preview.tune, tune.length > 1e-9 else { return }
+        let scale = Double(zoom)
+        let ux = (tune.grabbed.x - tune.pivot.x) / tune.length
+        let uy = (tune.grabbed.y - tune.pivot.y) / tune.length
+
+        if tune.onAngle {
+            strokeLine(tune.pivot, tune.grabbed, color: Theme.cobalt, width: 2.4 / scale)
+            let end = Point2D(
+                x: tune.grabbed.x + ux * 26 / scale,
+                y: tune.grabbed.y + uy * 26 / scale
+            )
+            let dashed = NSBezierPath()
+            dashed.move(to: point(tune.grabbed))
+            dashed.line(to: point(end))
+            dashed.lineWidth = 1 / scale
+            dashed.setLineDash([3 / scale, 4 / scale], count: 2, phase: 0)
+            Theme.cobalt.withAlphaComponent(0.35).setStroke()
+            dashed.stroke()
+        }
+
+        if tune.onLength {
+            let radius = 3.4 / scale
+            let dot = NSBezierPath(ovalIn: NSRect(
+                x: tune.grabbed.x - radius,
+                y: tune.grabbed.y - radius,
+                width: radius * 2,
+                height: radius * 2
+            ))
+            Theme.cobalt.setFill()
+            dot.fill()
+        }
+
+        var parts: [(text: String, on: Bool)] = []
+        if let angle = tune.bondAngle {
+            parts.append((String(format: tune.onAngle ? "%.0f°" : "%.1f°", angle), tune.onAngle))
+        }
+        let percent = Int((tune.length / DocumentEngine.bondLength * 100).rounded())
+        parts.append(("\(percent)%", tune.onLength))
+
+        var x = tune.grabbed.x - uy * 16 / scale + ux * 6 / scale - 18 / scale
+        let y = tune.grabbed.y + ux * 16 / scale + uy * 6 / scale
+        for part in parts {
+            drawText(
+                part.text,
+                at: Point2D(x: x, y: y),
+                size: 11,
+                color: part.on ? Theme.cobalt : Theme.slate,
+                centered: false
+            )
+            let width = (part.text as NSString).size(withAttributes: [.font: Theme.font(size: 11)]).width
+            x += width + 6 / scale
         }
     }
 
