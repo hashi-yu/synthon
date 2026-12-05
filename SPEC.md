@@ -64,6 +64,7 @@ Rules that apply across the table:
 - Undo drops the caret when its atom no longer exists.
 - When an erase takes the caret atom, including an atom pruned because its last bond was erased, the caret moves to a former neighbor that survives. With none, the caret goes away.
 - A key that changes the document sets the hover target to what is under the pointer, as a pointer move would. A `,` or `.` nudge keeps the nudged bond as the hover target.
+- Erase and undo first end a molecule move or bond adjustment in progress, as a release would, so undo takes back that move. A click pressed before such an edit does nothing on release.
 - With a caret, typed input goes to the caret atom even while the pointer is over another atom. Pointer movement never removes the caret. Without a caret, typed input goes to the hovered atom. A drag leaves the caret on the atom it reached, so typing continues there.
 - A new bond from an atom that already has siblings avoids them by at least 50° and takes the roomiest direction.
 - A bond still in the preview already counts against the hydrogen count shown at the atom it grows from.
