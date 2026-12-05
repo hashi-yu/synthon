@@ -397,6 +397,18 @@ ok('click focus: Esc removes the focus', s.caret===null, s.caret);
   await undo(); await move(g0.x+40,g0.y+30,6); await p.mouse.up(); s = await raw();
   ok('undo during a held molecule move takes back the placement and leaves nothing to move', s.atoms.length===0 && s.bonds.length===0, [s.atoms.length,s.bonds.length]); }
 
+{ const g0 = await placeBond(); s = await raw(); const before = shape(s);
+  await move(g0.x,g0.y); await p.keyboard.down('Meta'); await p.mouse.down(); await p.keyboard.up('Meta');
+  await move(g0.x+30,g0.y+20,6); s = await raw(); const moved = shape(s);
+  await undo(); s = await raw(); const back = shape(s); await move(g0.x+60,g0.y+40,4); await p.mouse.up(); s = await raw();
+  ok('undo during a molecule move takes back the move and nothing before it', moved!==before && back===before && shape(s)===before, [before,moved,back,shape(s)]); }
+
+{ const g0 = await placeBond(); s = await raw(); const g1 = s.atoms[1], before = shape(s);
+  const x = (g0.px+g1.px)/2, y = (g0.py+g1.py)/2;
+  await move(x,y); await p.mouse.down(); await move(x+12,y+20,6); s = await raw(); const moved = shape(s);
+  await keys(['Escape']); s = await raw(); const back = shape(s), ink = await inked(); await p.mouse.up(); s = await raw();
+  ok('Escape on a bond adjustment puts the bond back and repaints', moved!==before && back===before && shape(s)===before && ink>0, [before,moved,back,shape(s),ink]); }
+
 { const g0 = await placeBond(); s = await raw();
   await move(g0.x,g0.y); await p.keyboard.down('Alt'); await p.mouse.down(); await move(g0.x+60,g0.y+50,6); await p.keyboard.up('Alt'); s = await raw(); const copied = s.atoms.length;
   await keys(['Escape']); s = await raw(); const ink = await inked(); await p.mouse.up();

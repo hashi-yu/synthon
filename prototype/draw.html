@@ -115,10 +115,10 @@
   const prune = () => {
     doc.atoms = doc.atoms.filter(a => a.label || bondsOf(a.id).length > 0); version++;
   };
-  // Every erase goes through here. A drag in progress ends first, as on release.
+  // Every erase goes through here. A press or drag in progress ends first, as on release.
   function erase(remove) {
     const nbs = caretLive() ? neighbors(caret).map(n => n.id) : [];
-    endDrag(); pushUndo(); remove(); prune(); settle(nbs);
+    endGesture(); pushUndo(); remove(); prune(); settle(nbs);
   }
   // Every edit that takes atoms or bonds away ends in settle, before the next
   // paint, so nothing still points at them. The caret moves to the first of
@@ -126,19 +126,19 @@
   function settle(heirs = []) {
     if (caret != null && !A(caret)) caret = heirs.find(id => A(id)) ?? null;
     hover = pointer.x > -900 ? hit(pointer) : { kind: 'none' };
-    press = null; nudge = null;
+    nudge = null;
   }
-  function endDrag() {
+  function endGesture() {
     const d = grab || tune;
     if (d && d.moved) history.push(d.snap);
-    grab = null; tune = null;
+    grab = null; tune = null; press = null;
   }
   const snapshot = () => JSON.stringify(doc);
   const restore = s => { doc = JSON.parse(s); version++; settle(); };
   const pushUndo = () => history.push(snapshot());
   const undo = () => {
     if (pen) { penCancel(); return; }
-    endDrag();
+    endGesture();
     if (history.length) { restore(history.pop()); typing = null; }
   };
 
@@ -947,7 +947,7 @@
   });
   cv.addEventListener('pointerup', e => {
     const p = pos(e); pointer = p;
-    if (grab || tune) { endDrag(); press = null; hover = hit(p); draw(); return; }
+    if (grab || tune) { endGesture(); hover = hit(p); draw(); return; }
     if (e.button !== 0) return;
     if (pen) {
       if (pen.moved < 4 && pen.steps.length === 0 && pen.created.size === 0) {
