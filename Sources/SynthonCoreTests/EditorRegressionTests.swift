@@ -1089,6 +1089,33 @@ private final class Sequence {
         }
 
         do {
+            editor.clear()
+            editor.move(300, 240)
+            editor.keys(["6"])
+            editor.click(300, 240)
+            s = editor.snapshot
+            // The prototype sorts by x, then by id, which is creation order.
+            // Two ring atoms share the rightmost x up to rounding.
+            let right = s.atoms.enumerated().sorted {
+                let (u, v) = (($0.element.point.x * 1e6).rounded(), ($1.element.point.x * 1e6).rounded())
+                return u != v ? u > v : $0.offset < $1.offset
+            }[0].element
+            let nb = nbs(s, right.id)
+            let first = s.atoms.first { $0.id == nb[0] }!
+            editor.click(right.point.x, right.point.y)
+            editor.keys(["Delete"])
+            s = editor.snapshot
+            report.verify(
+                "Delete on the caret atom moves the caret to the first surviving neighbor in document order",
+                nb.count == 2 && s.caret == nb[0]
+                    && Int(first.point.x.rounded()) == 300 && Int(first.point.y.rounded()) == Int((240 - 34 * scale).rounded())
+                    && s.atoms.contains { $0.id == nb[1] },
+                "\(right.id) \(nb) \(first.point) \(String(describing: s.caret))"
+            )
+            editor.keys(["1"])
+        }
+
+        do {
             let g0 = placeBond()
             editor.move(g0.point.x, g0.point.y)
             editor.keys([" ", "o"])
@@ -1122,6 +1149,207 @@ private final class Sequence {
                 "a bond Delete that prunes the caret atom moves the caret to the surviving neighbor",
                 c0 == g1.id && !s.atoms.contains { $0.id == g1.id } && s.caret == g0.id,
                 "\(String(describing: c0)) \(g1.id) \(String(describing: s.caret)) \(g0.id) \(s.atoms.count)"
+            )
+        }
+
+        do {
+            editor.clear()
+            editor.move(200, 200)
+            editor.keys(["6"])
+            editor.click(200, 200)
+            editor.click(200, 200 - 34 * scale)
+            s = editor.snapshot
+            let c0 = s.caret
+            let n0 = s.atoms.count
+            editor.move(200, 200)
+            let hv0 = editor.snapshot.hover
+            editor.keys(["Delete"])
+            s = editor.snapshot
+            // Page only: painted pixels have no Swift counterpart. The preview
+            // the canvas draws must no longer name the erased ring.
+            let drawn = Editor.preview(editor.state, zoom: editor.zoom).hover
+            report.verify(
+                "Delete on the caret atom of the hovered ring paints at once and drops the ring as hover target",
+                c0 != nil && hv0 == "ring" && s.atoms.count == n0 - 1 && s.rings.isEmpty
+                    && s.hover != "ring" && drawn.ring == nil,
+                "\(String(describing: c0)) \(hv0) \(s.atoms.count) \(s.rings) \(s.hover)"
+            )
+            editor.keys(["1"])
+        }
+
+        do {
+            let g0 = placeBond()
+            let g1 = editor.snapshot.atoms[1]
+            let x = (g0.point.x + g1.point.x) / 2, y = (g0.point.y + g1.point.y) / 2
+            editor.move(x, y)
+            editor.down(x, y)
+            editor.keys(["Delete"])
+            editor.up(x, y)
+            s = editor.snapshot
+            report.verify(
+                "Delete during a press on a bond erases it and the release changes nothing",
+                s.atoms.isEmpty && s.bonds.isEmpty,
+                "\(s.atoms.count) \(s.bonds.count)"
+            )
+        }
+
+        do {
+            let g0 = placeBond()
+            let g1 = editor.snapshot.atoms[1]
+            editor.click(g0.point.x, g0.point.y)
+            editor.keys(["6"])
+            let len = g0.point.distance(to: g1.point)
+            let nx = -(g1.point.y - g0.point.y) / len, ny = (g1.point.x - g0.point.x) / len
+            let x = (g0.point.x + g1.point.x) / 2 + nx * 20 * scale
+            let y = (g0.point.y + g1.point.y) / 2 + ny * 20 * scale
+            editor.move(x, y)
+            let hv = editor.snapshot.hover
+            editor.down(x, y)
+            editor.keys(["Delete"])
+            editor.up(x, y)
+            s = editor.snapshot
+            report.verify(
+                "a ring stamp pressed before Delete erased its bond places nothing on release",
+                hv == "stamp:fused" && s.atoms.isEmpty && s.bonds.isEmpty,
+                "\(hv) \(s.atoms.count) \(s.bonds.count)"
+            )
+            editor.keys(["1"])
+        }
+
+        do {
+            let g0 = placeBond()
+            s = editor.snapshot
+            let g1 = s.atoms[1], before = s.shape
+            let x = (g0.point.x + g1.point.x) / 2, y = (g0.point.y + g1.point.y) / 2
+            editor.move(x, y)
+            editor.down(x, y)
+            editor.move(x + 12 * scale, y + 20 * scale, steps: 6)
+            let moved = editor.snapshot.shape
+            editor.keys(["Delete"])
+            editor.move(x + 40 * scale, y + 30 * scale, steps: 4)
+            editor.up(x + 40 * scale, y + 30 * scale)
+            let left = editor.snapshot.atoms.count
+            editor.undo()
+            let u1 = editor.snapshot.shape
+            editor.undo()
+            let u2 = editor.snapshot.shape
+            report.verify(
+                "Delete during a bond adjustment ends it, erases the bond, and undo steps back through both",
+                moved != before && left == 0 && u1 == moved && u2 == before,
+                "\(before) | \(moved) | \(left) | \(u1) | \(u2)"
+            )
+        }
+
+        do {
+            let g0 = placeBond()
+            let before = editor.snapshot.shape
+            editor.move(g0.point.x, g0.point.y)
+            editor.down(g0.point.x, g0.point.y, modifiers: [.command])
+            editor.move(g0.point.x + 30 * scale, g0.point.y + 20 * scale, steps: 6)
+            let moved = editor.snapshot.shape
+            editor.keys(["Delete"])
+            editor.move(g0.point.x + 60 * scale, g0.point.y + 40 * scale, steps: 4)
+            editor.up(g0.point.x + 60 * scale, g0.point.y + 40 * scale)
+            let left = editor.snapshot.atoms.count
+            editor.undo()
+            let u1 = editor.snapshot.shape
+            editor.undo()
+            let u2 = editor.snapshot.shape
+            report.verify(
+                "Delete during a molecule move ends it, erases the atom, and undo steps back through both",
+                moved != before && left == 0 && u1 == moved && u2 == before,
+                "\(before) | \(moved) | \(left) | \(u1) | \(u2)"
+            )
+        }
+
+        do {
+            let g0 = placeBond()
+            editor.move(g0.point.x, g0.point.y)
+            editor.down(g0.point.x, g0.point.y, modifiers: [.command])
+            editor.undo()
+            editor.move(g0.point.x + 40 * scale, g0.point.y + 30 * scale, steps: 6)
+            editor.up(g0.point.x + 40 * scale, g0.point.y + 30 * scale)
+            s = editor.snapshot
+            report.verify(
+                "undo during a held molecule move takes back the placement and leaves nothing to move",
+                s.atoms.isEmpty && s.bonds.isEmpty,
+                "\(s.atoms.count) \(s.bonds.count)"
+            )
+        }
+
+        do {
+            let g0 = placeBond()
+            let before = editor.snapshot.shape
+            editor.move(g0.point.x, g0.point.y)
+            editor.down(g0.point.x, g0.point.y, modifiers: [.command])
+            editor.move(g0.point.x + 30 * scale, g0.point.y + 20 * scale, steps: 6)
+            let moved = editor.snapshot.shape
+            editor.undo()
+            let back = editor.snapshot.shape
+            editor.move(g0.point.x + 60 * scale, g0.point.y + 40 * scale, steps: 4)
+            editor.up(g0.point.x + 60 * scale, g0.point.y + 40 * scale)
+            s = editor.snapshot
+            report.verify(
+                "undo during a molecule move takes back the move and nothing before it",
+                moved != before && back == before && s.shape == before,
+                "\(before) | \(moved) | \(back) | \(s.shape)"
+            )
+        }
+
+        do {
+            let g0 = placeBond()
+            s = editor.snapshot
+            let g1 = s.atoms[1], before = s.shape
+            let x = (g0.point.x + g1.point.x) / 2, y = (g0.point.y + g1.point.y) / 2
+            editor.move(x, y)
+            editor.down(x, y)
+            editor.move(x + 12 * scale, y + 20 * scale, steps: 6)
+            let moved = editor.snapshot.shape
+            editor.keys(["Escape"])
+            let back = editor.snapshot.shape
+            editor.up(x + 12 * scale, y + 20 * scale)
+            s = editor.snapshot
+            // Page only: painted pixels have no Swift counterpart; the state is asserted.
+            report.verify(
+                "Escape on a bond adjustment puts the bond back and repaints",
+                moved != before && back == before && s.shape == before,
+                "\(before) | \(moved) | \(back) | \(s.shape)"
+            )
+        }
+
+        do {
+            let g0 = placeBond()
+            editor.move(g0.point.x, g0.point.y)
+            editor.down(g0.point.x, g0.point.y, modifiers: [.option])
+            editor.move(g0.point.x + 60 * scale, g0.point.y + 50 * scale, steps: 6, modifiers: [.option])
+            let copied = editor.snapshot.atoms.count
+            editor.keys(["Escape"])
+            s = editor.snapshot
+            editor.up(g0.point.x + 60 * scale, g0.point.y + 50 * scale)
+            // Page only: painted pixels have no Swift counterpart; the state is asserted.
+            report.verify(
+                "Escape on a held molecule copy removes the copy and repaints",
+                copied == 4 && s.atoms.count == 2,
+                "\(copied) \(s.atoms.count)"
+            )
+        }
+
+        do {
+            editor.clear()
+            editor.keys(["1"])
+            editor.move(200, 300)
+            editor.down(200, 300)
+            editor.move(200 + 30 * 5.2 * scale, 302, steps: 30)
+            let out = editor.snapshot.atoms.count
+            editor.move(200 + 30 * 2.2 * scale, 302, steps: 20)
+            let back = editor.snapshot.atoms.count
+            editor.up(200 + 30 * 2.2 * scale, 302)
+            s = editor.snapshot
+            // Page only: painted pixels have no Swift counterpart; the state is asserted.
+            report.verify(
+                "a drag that backs up over its own atoms keeps only the bonds it ends on",
+                out > back && s.atoms.count == back && s.bonds.count == back - 1,
+                "\(out) \(back) \(s.atoms.count) \(s.bonds.count)"
             )
         }
 
@@ -1532,6 +1760,18 @@ private final class Sequence {
         }
 
         do {
+            let g0 = placeBond()
+            editor.click(g0.point.x, g0.point.y)
+            editor.keys(["n", " ", "n", " "])
+            s = editor.snapshot
+            report.verify(
+                "a preview label faces away from the bond that grows from it",
+                s.previewLabels.first == "N" && s.previewShown.first == "HN",
+                "\(s.previewLabels) \(s.previewShown)"
+            )
+        }
+
+        do {
             let (g0, _) = fresh()
             editor.keys([" ", " "])
             editor.keys(["ArrowLeft", "ArrowUp"])
@@ -1579,6 +1819,20 @@ private final class Sequence {
                 "two marks: Esc sends the ring back to the start and keeps the run",
                 e1[0] == "␣␣" && e1[1] == "-1" && s.typed == "␣␣" && s.grow == -1 && s.atoms.count == 2,
                 "\(String(describing: e1)) \(String(describing: s.typed)) \(String(describing: s.grow)) \(s.atoms.count)"
+            )
+        }
+
+        do {
+            let g0 = placeBond()
+            editor.click(g0.point.x, g0.point.y)
+            editor.keys([" ", " ", "p", "h"])
+            let g1 = editor.snapshot.grow
+            editor.keys(["Escape"])
+            s = editor.snapshot
+            report.verify(
+                "two marks: Esc does nothing while the newest atom is the name ph",
+                g1 == 1 && s.grow == 1 && s.typed == "␣␣ph",
+                "\(String(describing: g1)) \(String(describing: s.grow)) \(String(describing: s.typed))"
             )
         }
 
@@ -1924,6 +2178,26 @@ private final class Sequence {
                 "\(s.labels) \(s.atoms.count)"
             )
         }
+
+        // Page only: DOM focus does not exist in the Swift editor, which asserts instead that Tab with nothing typed changes nothing.
+        do {
+            editor.clear()
+            editor.click(353, 365)
+            let before = editor.snapshot.shape
+            editor.keys(["Tab"], modifiers: [.shift])
+            editor.keys(["Enter"])
+            let after1 = editor.snapshot.shape
+            editor.keys(["Tab"], modifiers: [.shift])
+            editor.keys(["Tab"], modifiers: [.shift])
+            editor.keys(["Enter"])
+            editor.keys(["Tab", "Enter"])
+            s = editor.snapshot
+            report.verify(
+                "page only: Tab and Shift+Tab with nothing typed keep the canvas focus and change nothing",
+                !before.isEmpty && after1 == before && s.shape == before && s.typed == nil,
+                "\(before) | \(after1) | \(s.shape) | \(String(describing: s.typed))"
+            )
+        }
         do {
             _ = placeBond()
             let g0 = editor.snapshot.atoms[0]
@@ -2072,6 +2346,8 @@ private struct Snapshot {
     var overlay: EditorOverlay
     var previewMode: String?
     var previewLabels: [String]
+    /// The label the canvas draws at each preview point.
+    var previewShown: [String]
     var room: RoomPreview?
     var pen: Bool
     var rail: (candidates: Int, created: Int)?
@@ -2146,12 +2422,14 @@ private final class EditorDriver {
         let preview = Editor.preview(state, zoom: zoom)
         var previewMode: String?
         var previewLabels: [String] = []
+        var previewShown: [String] = []
         switch preview.typed {
         case .replace:
             previewMode = "replace"
         case .sprout(_, let points, _, _, _, _, _):
             previewMode = "sprout"
             previewLabels = points.map { ($0.tokens ?? $0.echo ?? []).joined() }
+            previewShown = points.map { $0.layout?.groups.map { $0.text + $0.sub }.joined() ?? "" }
         case .skeleton(_, _, _, _, let points, _, _, _, _, _):
             previewMode = "skeleton"
             previewLabels = points.map { ($0.tokens ?? $0.echo ?? []).joined() }
@@ -2171,6 +2449,7 @@ private final class EditorDriver {
             overlay: marks,
             previewMode: previewMode,
             previewLabels: previewLabels,
+            previewShown: previewShown,
             room: preview.room,
             pen: isPenActive,
             rail: preview.pen.map { (candidates: $0.candidates.count, created: $0.createdCount) },
