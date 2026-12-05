@@ -115,6 +115,13 @@
   const prune = () => {
     doc.atoms = doc.atoms.filter(a => a.label || bondsOf(a.id).length > 0); version++;
   };
+  // Every erase goes through here. When it takes the caret atom, the caret
+  // moves to a former neighbor that survives, or else goes away.
+  function erase(remove) {
+    const nbs = caretLive() ? neighbors(caret).map(n => n.id) : [];
+    pushUndo(); remove(); prune();
+    if (caret != null && !A(caret)) caret = nbs.find(id => A(id)) ?? null;
+  }
   const snapshot = () => JSON.stringify(doc);
   const restore = s => { doc = JSON.parse(s); version++; if (caret != null && !A(caret)) caret = null; };
   const pushUndo = () => history.push(snapshot());
@@ -969,7 +976,7 @@
     if (e.code === 'Equal') return 2;
     return e.code === 'Digit3' && e.shiftKey ? 3 : 0;
   }
-  window.addEventListener('keydown', e => {
+  function onKey(e) {
     if ((e.code === 'Comma' || e.code === 'Period') && !e.metaKey && !e.ctrlKey) {
       // , and . turn: the bond being grown to its next direction, or the bond under the pointer by one degree. With Shift they change its length.
       e.preventDefault();
@@ -1033,9 +1040,9 @@
       }
       else if (word) { word.text = word.text.slice(0, -1); if (!word.text) word = null; }
       else if (pen) { penCancel(); hover = hit(pointer); }
-      else if (hover.kind === 'bond') { pushUndo(); removeBond(hover.bond.id); prune(); hover = hit(pointer); }
-      else if (caretLive()) { const nbs = neighbors(caret); pushUndo(); removeAtom(caret); prune(); caret = null; const survivor = nbs.find(n => A(n.id)); if (survivor) setCaret(survivor.id); hover = hit(pointer); }
-      else if (hover.kind === 'atom') { pushUndo(); removeAtom(hover.atom.id); prune(); hover = hit(pointer); }
+      else if (hover.kind === 'bond') { const id = hover.bond.id; erase(() => removeBond(id)); }
+      else if (caretLive()) erase(() => removeAtom(caret));
+      else if (hover.kind === 'atom') { const id = hover.atom.id; erase(() => removeAtom(id)); }
       draw(); return;
     }
     if (digit && word) word = null;
@@ -1077,12 +1084,19 @@
       snap(); setCur(curText() + ch);
       draw();
     }
+  }
+  // Whatever a key changes in the document, the hover target follows it, as if the pointer had just moved.
+  // A bond nudged with , or . stays the hover target, so the next nudge or Delete reaches it.
+  window.addEventListener('keydown', e => {
+    const v = version, nudging = e.code === 'Comma' || e.code === 'Period';
+    onKey(e);
+    if (version !== v && !nudging && !pen && !grab && !tune && pointer.x > -900) { hover = hit(pointer); draw(); }
   });
   document.getElementById('undo').addEventListener('click', () => { undo(); draw(); cv.focus(); });
   document.getElementById('clear').addEventListener('click', () => {
     if (pen) penCancel();
-    if (doc.atoms.length) { pushUndo(); doc.atoms = []; doc.bonds = []; version++; }
-    typing = null; word = null; nudge = null; caret = null; hover = { kind: 'none' }; draw(); cv.focus();
+    if (doc.atoms.length) erase(() => { doc.atoms = []; doc.bonds = []; });
+    typing = null; word = null; nudge = null; hover = { kind: 'none' }; draw(); cv.focus();
   });
 
   // ---------- rendering ----------

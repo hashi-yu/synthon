@@ -340,6 +340,18 @@ ok('click focus: Esc removes the focus', s.caret===null, s.caret);
   ok('Delete on the caret atom skips a pruned neighbor and lands on a survivor', s.atoms.length===1 && s.atoms[0].id===o.id && s.caret===o.id, [s.atoms.length,s.caret,o.id]); }
 
 { const g0 = await placeBond(); s = await raw();
+  await move(g0.x,g0.y); await keys([' ','o']); await move(g0.x,g0.y+17); await keys(['Enter']); s = await raw();
+  const o = s.atoms.find(a=>a.label==='O'), nb0 = s.bonds.length, hv = s.hover;
+  await keys(['Delete']); s = await raw();
+  ok('Delete right after Return erases the new bond under the pointer', hv==='bond' && s.bonds.length===nb0-1 && s.atoms.some(a=>a.id===o.id && a.label==='O'), [hv,s.bonds.length,nb0,s.atoms.map(a=>a.label)]); }
+
+{ const g0 = await placeBond(); s = await raw(); const g1 = s.atoms[1];
+  await move(g0.x,g0.y); await keys([' ','Enter']);
+  await click(g1.x,g1.y); s = await raw(); const c0 = s.caret;
+  await move((g0.px+g1.px)/2,(g0.py+g1.py)/2); await keys(['Delete']); s = await raw();
+  ok('a bond Delete that prunes the caret atom moves the caret to the surviving neighbor', c0===g1.id && !s.atoms.some(a=>a.id===g1.id) && s.caret===g0.id, [c0,g1.id,s.caret,g0.id,s.atoms.length]); }
+
+{ const g0 = await placeBond(); s = await raw();
   await click(g0.x,g0.y); await keys([' ','Enter']); s = await raw(); const tip = s.caret;
   await undo(); s = await raw(); const dropped = s.caret;
   await click(440,230); s = await raw();
@@ -530,6 +542,12 @@ await keys([' ','Enter']); s = await raw();
   await move(x,y); await p.keyboard.down('Alt'); for (let i=0;i<4;i++) await p.keyboard.press('Period'); await p.keyboard.up('Alt');
   s = await raw();
   ok('keys comma: Option+. turns a bond and keeps the direction beyond', near(AN(P(s,2),P(s,3)), AN(P(s0,2),P(s0,3))-4, 0.01) && near(AN(P(s,3),P(s,4)), AN(P(s0,3),P(s0,4)), 0.01) && P(s,3).px > P(s0,3).px, [AN(P(s,2),P(s,3))-AN(P(s0,2),P(s0,3)), P(s,3).px-P(s0,3).px]); }
+
+{ await clear(); await move(200,300); await p.mouse.down(); await move(200+30*5.2,302,40); await p.mouse.up(); await keys(['Escape']); s = await raw();
+  const byX = s.atoms.slice().sort((u,v)=>u.x-v.x), a = byX[2], b = byX[3], nb0 = s.bonds.length;
+  await move(0.4*a.px+0.6*b.px, 0.4*a.py+0.6*b.py); for (let i=0;i<20;i++) await keys(['Period']); s = await raw(); const hv = s.hover;
+  await keys(['Delete']); s = await raw();
+  ok('keys comma: a nudged bond stays the hover target and Delete erases it', hv==='bond' && s.bonds.length===nb0-1 && !s.bonds.some(x => (x.a===a.id && x.b===b.id) || (x.a===b.id && x.b===a.id)), [hv,s.bonds.length,nb0]); }
 
 { const g0 = await placeBond(); await move(g0.x,g0.y); await keys([' ','p','h','Enter']); s = await raw();
   ok('ph tab: Space ph comes out as text first', lab(s)==='Ph:1' && s.atoms.length===3, [lab(s),s.atoms.length]); }
