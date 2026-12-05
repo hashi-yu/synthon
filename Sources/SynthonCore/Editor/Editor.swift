@@ -136,8 +136,10 @@ public enum Editor {
         restore(previous, &state, zoom)
     }
 
-    /// Redo exists only in the app. It ends a drag the way undo does.
+    /// Redo exists only in the app. With nothing to redo it changes nothing;
+    /// otherwise it ends a drag the way undo does.
     static func redo(_ state: inout EditorState, _ zoom: Double) {
+        if state.redoStack.isEmpty { return }
         if case .pen = state.mode {
             cancelPen(&state, zoom)
             return
