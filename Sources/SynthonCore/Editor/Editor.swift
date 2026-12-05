@@ -31,7 +31,6 @@ public enum Editor {
                 state.hover = hit(state, at: state.pointer, zoom: scale)
             }
         case .modifiers(let modifiers):
-            // Shift shows the reaction handle; the hover follows at once.
             state.shiftHeld = modifiers.contains(.shift)
             switch state.mode {
             case .idle, .typing, .naming:
