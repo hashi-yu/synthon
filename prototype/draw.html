@@ -586,6 +586,7 @@
     const nbd = nearestBond(p, BOND_R, false);
     if (nbd) return { kind: 'bond', bond: nbd.bond };
     const ring = ringAt(p);
+    if (ring) return { kind: 'ring', ring };
     if (place.kind === 'bond') {
       const t = nearestAtom(p, 62);
       if (t) {

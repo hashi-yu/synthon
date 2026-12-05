@@ -68,6 +68,11 @@ ok('6 twice places benzene', s.atoms.length===6 && s.rings.join()==='6' && s.bon
   await click(px,py); s = await raw();
   ok('bond setting click beside a bond does nothing', s.atoms.length===n0, s.atoms.length);
 }
+await clear(); await move(200,200); await keys(['1','6']); await click(200,200); s = await raw(); const hoverIn = s.hover;
+await click(200,200); s = await raw(); const on = s.bonds.map(b=>b.order).join();
+await click(200,200); s = await raw();
+ok('click inside a ring toggles the alternating double bonds', hoverIn==='ring' && on==='1,2,1,2,1,2' && s.bonds.every(b=>b.order===1) && s.atoms.length===6, [hoverIn,on,s.bonds.map(b=>b.order)]);
+await keys(['1']);
 // A place
 await clear(); await move(150,200); await keys(['6','6']); await click(150,200); s = await raw(); ok('click places benzene', s.atoms.length===6 && s.rings.join()==='6' && s.bonds.filter(b=>b.order===2).length===3, s.rings);
 const maxx = Math.max(...s.atoms.map(a=>a.x));
@@ -116,6 +121,13 @@ await undo(); await undo(); s = await raw(); ok('undo restores before duplicate'
 // H skeleton by name
 await keys(['Escape']); await move(560,400); await keys(['i','n','d','o','l','e']); await p.mouse.down(); await p.mouse.up(); s = await raw();
 ok('typed indole places the skeleton', s.atoms.length===n0+9 && lab(s)==='N:2', lab(s));
+{ const mean = st => [st.atoms.reduce((t,a)=>t+a.px,0)/st.atoms.length, st.atoms.reduce((t,a)=>t+a.py,0)/st.atoms.length];
+  const dragRing = async (mod) => { await clear(); await move(200,200); await keys(['1','6']); await click(200,200);
+    await p.keyboard.down(mod); await p.mouse.down(); await move(320,230,24); await p.mouse.up(); await p.keyboard.up(mod); return raw(); };
+  s = await dragRing('Alt');
+  ok('alt-drag from inside a ring duplicates the ring', s.atoms.length===12 && s.bonds.length===12 && s.rings.join()==='6,6' && s.caret===null, [s.atoms.length,s.bonds.length,s.rings,s.caret]);
+  s = await dragRing('Meta'); const [mx,my] = mean(s);
+  ok('cmd-drag from inside a ring moves the ring', s.atoms.length===6 && s.bonds.length===6 && Math.abs(mx-320)<1 && Math.abs(my-230)<1 && s.caret===null, [s.atoms.length,s.bonds.length,mx,my,s.caret]); }
 // I skeleton on an atom
 await clear(); await move(200,200); await keys(['6','6']); await p.mouse.down(); await p.mouse.up(); s = await raw();
 { const tp = s.atoms.reduce((a,b)=>a.y<b.y?a:b);
