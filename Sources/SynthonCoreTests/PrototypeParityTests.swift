@@ -79,6 +79,21 @@ final class PrototypeParityChecks {
             run.send(.modifiers([]))
             try self.report.equal(run.state.hover.kindName, "none", "Shift up")
         }
+        report.run("Shift while typing shows and hides the reaction handle") {
+            var run = Replay()
+            run.click(200, 200)
+            run.click(200, 200)
+            run.keys([.letter("o")])
+            guard let molecule = run.state.document.molecules.first else { throw CheckFailure("no molecule") }
+            let frame = DocumentEngine.reactionHandleFrame(for: molecule)
+            run.send(.pointerMove(point: frame.center, modifiers: []))
+            try self.report.equal(run.state.hover.kindName, "none", "before Shift")
+            run.send(.modifiers([.shift]))
+            try self.report.equal(run.state.hover.kindName, "reactionHandle", "Shift down while typing")
+            run.send(.modifiers([]))
+            try self.report.equal(run.state.hover.kindName, "none", "Shift up while typing")
+            guard case .typing = run.state.mode else { throw CheckFailure("typing ended") }
+        }
         return report.finish()
     }
 
