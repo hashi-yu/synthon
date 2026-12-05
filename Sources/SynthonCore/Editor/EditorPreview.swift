@@ -43,7 +43,7 @@ extension Editor {
 
         if case .typing = state.mode {
             result.typed = typedPreview(state, scale)
-            if case .sprout(_, _, _, _, _, let room, _, _) = result.typed {
+            if case .sprout(_, _, _, _, let room, _, _) = result.typed {
                 result.room = room
             }
         }
@@ -93,7 +93,7 @@ extension Editor {
         marks.caret = preview.documentCaret
         marks.startDot = preview.startDot
         switch preview.typed {
-        case .sprout(_, _, _, _, _, _, _, let caret):
+        case .sprout(_, _, _, _, _, _, let caret):
             marks.runCaret = caret
         case .skeleton(_, _, _, _, _, _, _, _, let caret, _):
             marks.runCaret = caret
@@ -118,7 +118,7 @@ extension Editor {
 
         let head = headOf(typing)
 
-        if let core = EditorSkeletons.core(for: tip) {
+        if let core = EditorSkeletons.runCore(for: tip) {
             let form = typing.form ?? EditorSkeletons.defaultForm(for: tip)
             if form == .text, let label = EditorSkeletons.textForm(for: tip) {
                 parsedValue = ParsedLabel(label: label, freeValence: 1)
@@ -155,15 +155,7 @@ extension Editor {
 
         let room = roomPreview(atom: typing.atom, atomPoint: atomPoint, first: typing.segments.first, state: state)
         var chain = chainFrom(atom: typing.atom, segments: typing.segments, room: room, state)
-        labelChain(&chain.points, typing: typing, tip: parsedValue.label)
-        let previous = chain.points.count > 1 ? chain.points[chain.points.count - 2].point : atomPoint
-        let tipPoint = chain.points.last?.point ?? atomPoint
-        let layout = Chemistry.groups(
-            tokens: parsedValue.label,
-            orderSum: chain.points.last?.order.rawValue ?? 0,
-            neighborDX: previous.x - tipPoint.x,
-            hasNeighbor: true
-        )
+        labelChain(&chain.points, typing: typing, tip: parsedValue.label, start: atomPoint)
         let rootPoints = chain.points.filter { $0.parent == -1 }
         let headLayout = startHead(
             head: head,
@@ -183,7 +175,6 @@ extension Editor {
             points: chain.points,
             alternatives: chain.alternatives,
             label: parsedValue.label,
-            labelLayout: layout,
             room: room,
             head: headLayout,
             caret: caret
@@ -191,9 +182,9 @@ extension Editor {
     }
 
     static func headOf(_ typing: TypingState) -> TypingHead? {
-        guard !typing.segments.isEmpty, !typing.text.isEmpty else { return nil }
-        let parsed = Chemistry.parseTyped(typing.text)
-        return TypingHead(tokens: parsed?.label, layout: nil)
+        guard !typing.segments.isEmpty, !typing.text.isEmpty,
+              let parsed = Chemistry.parseTyped(typing.text) else { return nil }
+        return TypingHead(tokens: parsed.label, layout: nil)
     }
 
     /// The start atom's label while a run has bonds: the typed text if there is
@@ -208,7 +199,8 @@ extension Editor {
     ) -> TypingHead? {
         guard head != nil || (atomTokens != nil && !rootPoints.isEmpty) else { return nil }
         let startingAtom = typing.atom
-        let tokens = head?.tokens ?? atomTokens
+        // A typed head replaces the label, even with plain carbon (nil tokens).
+        let tokens = head.map(\.tokens) ?? atomTokens
         let orderSum = EditorDocument.orderSum(state.document, startingAtom)
             + rootPoints.reduce(0) { $0 + $1.order.rawValue }
         guard let atom = EditorDocument.atom(state.document, startingAtom) else { return nil }
@@ -228,7 +220,7 @@ extension Editor {
     /// Labels every preview atom from its segment text. The tip label is
     /// replaced by `tip`; an intermediate atom whose text has no parsed label
     /// echoes its tokens so a lone "c" still shows as C.
-    static func labelChain(_ points: inout [PreviewPoint], typing: TypingState, tip: [String]?) {
+    static func labelChain(_ points: inout [PreviewPoint], typing: TypingState, tip: [String]?, start: Point2D) {
         let current = typing.caretIndex
         for index in points.indices {
             let text = typing.segments[index].text
@@ -248,10 +240,11 @@ extension Editor {
             let children = points.indices.filter { points[$0].parent == index }
             let orderSum = points[index].order.rawValue
                 + children.reduce(0) { $0 + points[$1].order.rawValue }
+            // The start atom is the parent of a root point.
             let parentPoint = points[index].parent >= 0
                 ? points[points[index].parent].point
-                : nil
-            let dx = (parentPoint.map { $0.x - points[index].point.x } ?? 0)
+                : start
+            let dx = parentPoint.x - points[index].point.x
                 + children.reduce(0.0) { $0 + points[$1].point.x - points[index].point.x }
             points[index].layout = Chemistry.groups(
                 tokens: shown,
@@ -359,7 +352,9 @@ extension Editor {
                 } else if segment.order == .triple || segments[parent].order == .triple {
                     defaultValue = 1
                 } else {
-                    defaultValue = roomAt(turnOptions[0]) >= roomAt(turnOptions[2]) ? 0 : 2
+                    // Equal room picks the first option, as the prototype's >= does
+                    // on its exact ties; the tolerance absorbs rounding at 36 pt.
+                    defaultValue = roomAt(turnOptions[0]) >= roomAt(turnOptions[2]) - 1e-6 ? 0 : 2
                 }
                 options = turnOptions
             }
@@ -502,7 +497,7 @@ extension Editor {
             alternatives = chain.alternatives
             guard let last = points.last else { return nil }
             at = last.point
-            let previous = points.count > 1 ? points[points.count - 2].point : atomPoint
+            let previous = last.parent >= 0 ? points[last.parent].point : atomPoint
             back = EditorGeometry.angle(at, previous)
         } else {
             let neighbors = EditorDocument.neighbors(state.document, atom)
@@ -534,7 +529,7 @@ extension Editor {
             points[pointIndex].tokens = Chemistry.parseTyped(text)?.label
             if pointIndex == points.count - 1 { points[pointIndex].tokens = nil }
         }
-        labelChain(&points, typing: typing, tip: nil)
+        labelChain(&points, typing: typing, tip: nil, start: atomPoint)
         if points.indices.contains(points.count - 1) {
             points[points.count - 1].tokens = nil
             points[points.count - 1].layout = nil
@@ -576,7 +571,7 @@ extension Editor {
         _ zoom: Double
     ) {
         let word = currentText(typing)
-        guard let core = EditorSkeletons.core(for: word) else { return }
+        guard let core = EditorSkeletons.runCore(for: word) else { return }
         let attachmentCount = core.attachments.count
         let textForm = EditorSkeletons.textForm(for: word)
         let structs = (0..<attachmentCount).map { (form: SkeletonForm.structure, attachment: $0) }
@@ -636,7 +631,7 @@ extension Editor {
         var made: [Int: AtomID] = [-1: typing.atom]
 
         switch preview {
-        case .sprout(let atom, let points, _, _, _, let room, let head, _):
+        case .sprout(let atom, let points, _, _, let room, let head, _):
             pushUndo(&state)
             if let room { state.document = room.document }
             if let head { setTokens(atom, head.tokens, &state) }

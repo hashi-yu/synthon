@@ -7,6 +7,10 @@ enum EditorGeometry {
 
     static func radians(_ degrees: Double) -> Double { degrees * .pi / 180 }
 
+    /// Values this close count as equal, so the first of two tied options wins
+    /// as on the prototype's exact ties, whatever the rounding at 36 pt.
+    static let tie = 1e-9
+
     static func distance(_ a: Point2D, _ b: Point2D) -> Double {
         (a - b).length
     }
@@ -22,8 +26,7 @@ enum EditorGeometry {
     }
 
     static func normalizedAngle(_ angle: Double) -> Double {
-        let value = angle.truncatingRemainder(dividingBy: twoPi)
-        return value < 0 ? value + twoPi : value
+        (angle.truncatingRemainder(dividingBy: twoPi) + twoPi).truncatingRemainder(dividingBy: twoPi)
     }
 
     static func point(_ origin: Point2D, angle: Double, length: Double) -> Point2D {
@@ -354,7 +357,7 @@ enum EditorGeometry {
                 if angleDifference(mirrored, sub) < radians(40) { continue }
                 if existing.contains(where: { angleDifference($0, mirrored) < radians(50) }) { continue }
                 let score = abs(inner - radians(120))
-                if best == nil || score < best!.score {
+                if best == nil || score < best!.score - tie {
                     best = (score, mirrored)
                 }
             }
@@ -366,7 +369,7 @@ enum EditorGeometry {
         for (index, value) in sorted.enumerated() {
             let next = index + 1 < sorted.count ? sorted[index + 1] : sorted[0] + twoPi
             let candidate = next - value
-            if candidate > gap {
+            if candidate > gap + tie {
                 gap = candidate
                 middle = value + candidate / 2
             }
@@ -397,7 +400,7 @@ enum EditorGeometry {
             notNear.map { distance($0.point, candidate.point) }.min() ?? 999
         }
 
-        var first = directions.ideal.map(at).sorted { room($0) > room($1) }
+        var first = directions.ideal.map(at).sorted { room($0) > room($1) + tie }
         if first.isEmpty { first = [at(radians(-30))] }
         var rest: [SproutCandidate] = []
         for index in 0..<12 {

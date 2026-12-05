@@ -1521,7 +1521,7 @@ private final class Sequence {
             let endId = s.caret
             let endDeg = s.atoms.first { $0.id == s.caret }?.degree
             editor.undo()
-            var r = fresh()
+            let r = fresh()
             _ = r
             let gf2 = editor.snapshot.caret
             editor.keys([" ", " ", "Escape", "Enter"])
@@ -1995,7 +1995,7 @@ private final class EditorDriver {
         switch preview.typed {
         case .replace:
             previewMode = "replace"
-        case .sprout(_, let points, _, _, _, _, _, _):
+        case .sprout(_, let points, _, _, _, _, _):
             previewMode = "sprout"
             previewLabels = points.map { ($0.tokens ?? $0.echo ?? []).joined() }
         case .skeleton(_, _, _, _, let points, _, _, _, _, _):
@@ -2100,7 +2100,7 @@ private final class EditorDriver {
             switch typed {
             case .replace(let target, let label, _, _) where target == atomID:
                 tokens = label ?? ["C"]
-            case .sprout(let target, let points, _, _, _, _, let head, _) where target == atomID:
+            case .sprout(let target, let points, _, _, _, let head, _) where target == atomID:
                 if let head { tokens = head.tokens ?? ["C"] }
                 for point in points where point.parent == -1 {
                     pendingOrders += point.order.rawValue

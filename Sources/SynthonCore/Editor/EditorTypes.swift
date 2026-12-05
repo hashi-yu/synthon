@@ -593,7 +593,6 @@ public enum TypedPreview: Sendable {
         points: [PreviewPoint],
         alternatives: [Point2D],
         label: [String]?,
-        labelLayout: LabelLayout?,
         room: RoomPreview?,
         head: TypingHead?,
         caret: RunCaret?

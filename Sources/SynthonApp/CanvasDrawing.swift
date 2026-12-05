@@ -300,7 +300,7 @@ extension CanvasNSView {
                 color: bad ? Theme.crimson : Theme.cobalt,
                 underline: true
             )
-        case .sprout(let atom, let points, let alternatives, _, _, _, let head, _):
+        case .sprout(let atom, let points, let alternatives, _, _, let head, _):
             drawTypedHead(atom: atom, head: head)
             drawTypedChain(atom: atom, points: points)
             drawTypedAlternatives(alternatives)
@@ -536,7 +536,7 @@ extension CanvasNSView {
         switch preview.typed {
         case .replace(let atom, _, _, _):
             return atom
-        case .sprout(let atom, _, _, _, _, _, let head, _):
+        case .sprout(let atom, _, _, _, _, let head, _):
             return head == nil ? nil : atom
         case .skeleton(let atom, _, _, _, _, _, _, let head, _, _):
             return head == nil ? nil : atom
