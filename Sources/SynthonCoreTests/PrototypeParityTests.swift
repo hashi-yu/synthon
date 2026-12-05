@@ -79,6 +79,54 @@ final class PrototypeParityChecks {
             run.send(.modifiers([]))
             try self.report.equal(run.state.hover.kindName, "none", "Shift up")
         }
+        report.run("a nudge, Delete, undo, then a nudge starts afresh on the bond under the pointer") {
+            var run = Replay()
+            run.click(200, 200)
+            run.move(214.72, 191.5)
+            run.keys([.period, .forwardDelete])
+            try self.report.equal(run.state.hover.kindName, "stamp:free", "hover after Delete")
+            run.send(.undo)
+            try self.report.equal(run.state.hover.kindName, "bond", "hover after undo")
+            run.keys([.period])
+            try self.near(run.atomPoint(0), (200.30, 200.51), "atom the first nudge moved")
+            try self.near(run.atomPoint(1), (229.75, 183.51), "atom the second nudge moves")
+            run.send(.undo)
+            try self.near(run.atomPoint(1), (229.445, 183), "undo takes back the second nudge only")
+        }
+        report.run("Esc on an empty-canvas drag keeps the press, so the held drag goes on") {
+            var run = Replay()
+            run.press(300, 300)
+            run.held(330, 310)
+            run.held(360, 320)
+            run.keys([.escape])
+            try self.report.equal(run.state.document.molecules.flatMap(\.atoms).count, 0, "atoms after Esc")
+            run.held(380, 330)
+            run.held(400, 340)
+            run.release(400, 340)
+            let molecules = run.state.document.molecules
+            try self.report.equal(molecules.flatMap(\.atoms).count, 5, "atoms after the drag goes on")
+            try self.report.equal(molecules.flatMap(\.bonds).count, 4, "bonds after the drag goes on")
+        }
+        report.run("Esc on a bond adjustment keeps the press, so the held drag adjusts again") {
+            var run = Replay()
+            run.click(200, 200)
+            run.press(214.72, 191.5)
+            run.held(226.72, 211.5)
+            run.keys([.escape])
+            try self.near(run.atomPoint(0), (200, 200), "Esc puts the bond back")
+            run.held(240, 220)
+            run.held(250, 230)
+            run.release(250, 230)
+            try self.near(run.atomPoint(0), (235.28, 238.5), "the held drag adjusts again")
+        }
+        report.run("Esc on a press on a bond leaves the click to the release") {
+            var run = Replay()
+            run.click(200, 200)
+            run.press(214.72, 191.5)
+            run.keys([.escape])
+            run.release(214.72, 191.5)
+            try self.report.equal(run.state.document.molecules.flatMap(\.bonds).map(\.order), [.double], "bond order")
+        }
         report.run("Shift while typing shows and hides the reaction handle") {
             var run = Replay()
             run.click(200, 200)
@@ -122,6 +170,27 @@ private struct Replay {
         send(.pointerMove(point: point, modifiers: []))
         send(.pointerDown(point: point, button: .left, modifiers: []))
         send(.pointerUp(point: point, button: .left, modifiers: []))
+    }
+
+    private func at(_ x: Double, _ y: Double) -> Point2D { Point2D(x: x * Self.scale, y: y * Self.scale) }
+
+    mutating func move(_ x: Double, _ y: Double) { send(.pointerMove(point: at(x, y), modifiers: [])) }
+
+    mutating func press(_ x: Double, _ y: Double) {
+        move(x, y)
+        send(.pointerDown(point: at(x, y), button: .left, modifiers: []))
+    }
+
+    mutating func held(_ x: Double, _ y: Double) { move(x, y) }
+
+    mutating func release(_ x: Double, _ y: Double) {
+        send(.pointerUp(point: at(x, y), button: .left, modifiers: []))
+    }
+
+    /// An atom's position, in document order.
+    func atomPoint(_ index: Int) -> Point2D? {
+        let points = state.document.molecules.flatMap { molecule in molecule.atoms.map { molecule.worldPosition(of: $0) } }
+        return points.indices.contains(index) ? points[index] : nil
     }
 
     mutating func keys(_ list: [EditorKey]) {

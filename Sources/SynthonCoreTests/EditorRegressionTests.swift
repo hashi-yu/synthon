@@ -452,8 +452,10 @@ private final class Sequence {
         let ids = s0.atoms.sorted { $0.point.x < $1.point.x }.map(\.id)
         report.verify("chain for adjusting", ids.count == 6, "\(ids.count)")
 
+        // A missing atom reads as NaN, so the case fails instead of the run.
         func point(_ snapshot: Snapshot, _ index: Int) -> AtomView {
-            snapshot.atoms.first { $0.id == ids[index] }!
+            snapshot.atoms.first { $0.id == ids[index] }
+                ?? AtomView(id: ids[index], tokens: nil, point: Point2D(x: .nan, y: .nan), degree: -1, shown: "")
         }
         func span(_ snapshot: Snapshot, _ first: Int, _ second: Int) -> Double {
             point(snapshot, first).point.distance(to: point(snapshot, second).point)
