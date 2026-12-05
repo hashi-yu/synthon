@@ -42,7 +42,13 @@ const reachFrom = async (startId) => {
   }
   return seen.size;
 };
-const res = []; const ok = (name, cond, got) => res.push((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ' got ' + JSON.stringify(got)));
+// A page error thrown since the previous case fails this case.
+const res = []; let errSeen = 0;
+const ok = (name, cond, got) => {
+  const thrown = errs.slice(errSeen); errSeen = errs.length;
+  const pass = cond && !thrown.length;
+  res.push((pass ? 'PASS ' : 'FAIL ') + name + (pass ? '' : ' got ' + JSON.stringify(thrown.length ? { got, thrown } : got)));
+};
 let s;
 try {
 // A0 placement setting
