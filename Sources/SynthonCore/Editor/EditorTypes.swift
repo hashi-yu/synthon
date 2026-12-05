@@ -536,11 +536,12 @@ public struct RunCaret: Hashable, Sendable {
 /// The dot on a run's start atom.
 public struct StartDot: Hashable, Sendable {
     public var atom: AtomID
-    public var labeled: Bool
+    /// Where the dot is drawn: on the atom, or 13 pt below a label.
+    public var point: Point2D
 
-    public init(atom: AtomID, labeled: Bool) {
+    public init(atom: AtomID, point: Point2D) {
         self.atom = atom
-        self.labeled = labeled
+        self.point = point
     }
 }
 
@@ -553,7 +554,8 @@ public struct EditorOverlay: Sendable {
     public var railCandidates: [Point2D]
     public var railGuide: Point2D?
     public var railTip: Point2D?
-    public var railCarbonCount: Int?
+    /// The carbon count beside the rail tip, such as "C5", from three atoms.
+    public var railCarbonText: String?
 
     public init(
         caret: AtomID? = nil,
@@ -562,7 +564,7 @@ public struct EditorOverlay: Sendable {
         railCandidates: [Point2D] = [],
         railGuide: Point2D? = nil,
         railTip: Point2D? = nil,
-        railCarbonCount: Int? = nil
+        railCarbonText: String? = nil
     ) {
         self.caret = caret
         self.startDot = startDot
@@ -570,7 +572,7 @@ public struct EditorOverlay: Sendable {
         self.railCandidates = railCandidates
         self.railGuide = railGuide
         self.railTip = railTip
-        self.railCarbonCount = railCarbonCount
+        self.railCarbonText = railCarbonText
     }
 }
 
@@ -744,5 +746,20 @@ public struct EditorPreview: Sendable {
         self.documentCaret = documentCaret
         self.startDot = startDot
         self.hint = hint
+    }
+
+    /// The label drawn at an atom: the typed replacement, or the start label a
+    /// run shows, otherwise the document's own label in the drawn document.
+    public func label(of atom: AtomID, in document: Document) -> LabelLayout? {
+        switch typed {
+        case .replace(let target, _, let layout, _) where target == atom:
+            return layout
+        case .sprout(let target, _, _, _, _, let head?, _) where target == atom:
+            return head.layout
+        case .skeleton(let target, _, _, _, _, _, _, let head?, _, _) where target == atom:
+            return head.layout
+        default:
+            return (room?.document ?? document).molecule(containing: atom)?.labelLayout(for: atom)
+        }
     }
 }

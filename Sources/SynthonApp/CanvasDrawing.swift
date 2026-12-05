@@ -131,8 +131,7 @@ extension CanvasNSView {
     /// The caret ring, start dot, run caret, and rail marks all come from
     /// `Editor.overlayMarks`.
     private func drawOverlayMarks(_ marks: EditorOverlay) {
-        if let dot = marks.startDot, let position = atomPosition(dot.atom) {
-            let center = Point2D(x: position.x, y: position.y + (dot.labeled ? 13 : 0))
+        if let center = marks.startDot?.point {
             let circle = NSBezierPath(ovalIn: NSRect(
                 x: center.x - 3,
                 y: center.y - 3,
@@ -276,9 +275,9 @@ extension CanvasNSView {
         ))
         tipDot.fill()
 
-        if let count = marks.railCarbonCount {
+        if let text = marks.railCarbonText {
             drawText(
-                "C\(count)",
+                text,
                 at: Point2D(x: tip.x + 9, y: tip.y - 11),
                 size: 11,
                 color: Theme.cobalt,
@@ -292,8 +291,9 @@ extension CanvasNSView {
     private func drawTypedPreview(_ marks: EditorOverlay) {
         guard let typed = preview.typed else { return }
         switch typed {
-        case .replace(_, _, let layout, let bad):
-            guard let atomID = suppressedTypedAtom(), let position = atomPosition(atomID), let layout else { return }
+        case .replace(let atomID, _, _, let bad):
+            guard let position = atomPosition(atomID),
+                  let layout = preview.label(of: atomID, in: editor.document) else { return }
             SchemeRenderer.drawGroups(
                 layout,
                 at: position,
@@ -324,7 +324,8 @@ extension CanvasNSView {
     }
 
     private func drawTypedHead(atom: AtomID, head: TypingHead?) {
-        guard let head, let layout = head.layout, let position = atomPosition(atom) else { return }
+        guard head != nil, let layout = preview.label(of: atom, in: editor.document),
+              let position = atomPosition(atom) else { return }
         SchemeRenderer.drawGroups(
             layout,
             at: position,
@@ -338,7 +339,7 @@ extension CanvasNSView {
         guard let start = atomPosition(atom) else { return }
         // The start atom's label is the one the preview shows, so a relabeled
         // start trims its new bonds as any labeled atom does.
-        let startLayout = head?.layout ?? editor.document.molecule(containing: atom)?.labelLayout(for: atom)
+        let startLayout = preview.label(of: atom, in: editor.document)
         for (index, point) in points.enumerated() {
             let from = point.parent < 0 ? start : points[point.parent].point
             let fromTrim = point.parent < 0

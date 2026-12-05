@@ -60,9 +60,11 @@ extension Editor {
         let liveCaret = state.caret.flatMap { EditorDocument.atom(state.document, $0) == nil ? nil : $0 }
         if case .typing(let typing) = state.mode, !typing.segments.isEmpty,
            let atom = EditorDocument.atom(state.document, typing.atom) {
+            let labeled = atom.tokens != nil || !typing.text.isEmpty
+            let center = EditorDocument.worldPosition(state.document, typing.atom) ?? .zero
             result.startDot = StartDot(
                 atom: typing.atom,
-                labeled: atom.tokens != nil || !typing.text.isEmpty
+                point: Point2D(x: center.x, y: center.y + (labeled ? 13 : 0))
             )
             result.documentCaret = nil
         } else {
@@ -86,7 +88,7 @@ extension Editor {
             marks.railGuide = pen.tip
             marks.railTip = pen.tip
             if pen.createdCount >= 3 {
-                marks.railCarbonCount = pen.createdCount
+                marks.railCarbonText = "C\(pen.createdCount)"
             }
             return marks
         }
