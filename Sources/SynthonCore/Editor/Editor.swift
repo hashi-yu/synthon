@@ -43,7 +43,7 @@ public enum Editor {
         case .redo:
             redo(&state, scale)
         case .clear:
-            clear(&state)
+            clear(&state, scale)
         }
     }
 
@@ -66,28 +66,62 @@ public enum Editor {
         state.redoStack.removeAll()
     }
 
-    /// Drops a caret whose atom no longer exists, as every restore does.
-    static func dropMissingCaret(_ state: inout EditorState) {
+    // MARK: - Edits that take atoms away
+
+    /// Every erase goes through here. A press or drag in progress ends first,
+    /// as on release. When the erase takes the caret atom, including an atom
+    /// pruned with its last bond, the caret moves to a former neighbor.
+    static func erase(_ state: inout EditorState, _ zoom: Double, _ remove: (Document) -> Document) {
+        let heirs = state.caret.map { EditorDocument.neighbors(state.document, $0) } ?? []
+        endGesture(&state)
+        pushUndo(&state)
+        state.document = EditorDocument.prune(remove(state.document))
+        settle(&state, heirs: heirs, zoom)
+    }
+
+    /// Puts back a stored document. Undo, redo and every cancel go through here.
+    static func restore(_ document: Document, _ state: inout EditorState, _ zoom: Double) {
+        state.document = document
+        settle(&state, zoom)
+    }
+
+    /// Every edit that takes atoms or bonds away ends here, so nothing still
+    /// points at them. The caret moves to the first of `heirs` that survives,
+    /// or else goes away.
+    static func settle(_ state: inout EditorState, heirs: [AtomID] = [], _ zoom: Double) {
         if let caret = state.caret, EditorDocument.atom(state.document, caret) == nil {
-            state.caret = nil
+            state.caret = heirs.first { EditorDocument.atom(state.document, $0) != nil }
         }
+        state.hover = state.pointer.x > -900 ? hit(state, at: state.pointer, zoom: zoom) : .none
+        state.nudge = nil
+    }
+
+    /// Ends a press, molecule move or bond adjustment as a release does.
+    static func endGesture(_ state: inout EditorState) {
+        switch state.mode {
+        case .grabbing(let grab):
+            if grab.moved { pushSnapshot(&state, grab.snapshot) }
+        case .tuning(let tune):
+            if tune.moved { pushSnapshot(&state, tune.snapshot) }
+        case .pressing:
+            break
+        case .idle, .pen, .typing, .naming:
+            return
+        }
+        state.mode = .idle
     }
 
     /// Replaces the document from outside the editor (demo load, reaction step,
     /// reagent edit) and records one undo step.
     public static func replaceDocument(_ document: Document, state: inout EditorState, zoom: Double) {
         pushUndo(&state)
-        state.document = document
         state.mode = .idle
-        dropMissingCaret(&state)
-        state.hover = hit(state, at: state.pointer, zoom: max(zoom, 0.01))
+        restore(document, &state, max(zoom, 0.01))
     }
 
     static func undo(_ state: inout EditorState, _ zoom: Double) {
-        state.nudge = nil
         if case .pen = state.mode {
-            cancelPen(&state)
-            state.hover = hit(state, at: state.pointer, zoom: zoom)
+            cancelPen(&state, zoom)
             return
         }
         if case .typing = state.mode {
@@ -95,37 +129,33 @@ public enum Editor {
             state.hover = hit(state, at: state.pointer, zoom: zoom)
             return
         }
-        guard let previous = state.undoStack.popLast() else {
-            state.mode = .idle
+        endGesture(&state)
+        state.mode = .idle
+        guard let previous = state.undoStack.popLast() else { return }
+        state.redoStack.append(state.document)
+        restore(previous, &state, zoom)
+    }
+
+    /// Redo exists only in the app. It ends a drag the way undo does.
+    static func redo(_ state: inout EditorState, _ zoom: Double) {
+        if case .pen = state.mode {
+            cancelPen(&state, zoom)
             return
         }
-        state.redoStack.append(state.document)
-        state.document = previous
+        endGesture(&state)
         state.mode = .idle
-        dropMissingCaret(&state)
-        state.hover = hit(state, at: state.pointer, zoom: zoom)
-    }
-
-    static func redo(_ state: inout EditorState, _ zoom: Double) {
-        state.nudge = nil
         guard let next = state.redoStack.popLast() else { return }
         state.undoStack.append(state.document)
-        state.document = next
-        state.mode = .idle
-        dropMissingCaret(&state)
-        state.hover = hit(state, at: state.pointer, zoom: zoom)
+        restore(next, &state, zoom)
     }
 
-    static func clear(_ state: inout EditorState) {
-        if case .pen = state.mode { cancelPen(&state) }
+    static func clear(_ state: inout EditorState, _ zoom: Double) {
+        if case .pen = state.mode { cancelPen(&state, zoom) }
         if !state.document.molecules.isEmpty {
-            pushUndo(&state)
-            state.document = Document()
+            erase(&state, zoom) { _ in Document() }
         }
         state.mode = .idle
-        state.caret = nil
         state.hover = .none
-        state.nudge = nil
         state.note = ""
     }
 
@@ -155,7 +185,7 @@ public enum Editor {
         }
 
         if button == .right || (button == .left && modifiers.contains(.control)) {
-            if case .pen = state.mode { cancelPen(&state) }
+            if case .pen = state.mode { cancelPen(&state, zoom) }
             state.hover = hit(state, at: point, zoom: zoom)
             return
         }
@@ -188,7 +218,7 @@ public enum Editor {
 
         let candidate = hit(state, at: point, zoom: zoom)
         if case .atom(let atom) = candidate {
-            startPen(atom, startCreated: nil, at: point, &state)
+            startPen(atom, startCreated: nil, from: PressState(start: point, hit: candidate), &state)
             state.hover = .none
             return
         }
@@ -229,7 +259,7 @@ public enum Editor {
                 case .stamp, .none:
                     let snapshot = state.document
                     let atom = EditorDocument.addAtom(&state.document, at: press.start)
-                    startPen(atom, startCreated: snapshot, at: press.start, &state)
+                    startPen(atom, startCreated: snapshot, from: press, &state)
                     if case .pen(var created) = state.mode {
                         created.moved = point.distance(to: press.start)
                         state.mode = .pen(created)
@@ -254,17 +284,13 @@ public enum Editor {
     ) {
         state.pointer = point
         state.shiftHeld = modifiers.contains(.shift)
-        if case .grabbing(let grab) = state.mode {
-            if grab.moved { pushSnapshot(&state, grab.snapshot) }
-            state.mode = .idle
+        switch state.mode {
+        case .grabbing, .tuning:
+            endGesture(&state)
             state.hover = hit(state, at: point, zoom: zoom)
             return
-        }
-        if case .tuning(let tune) = state.mode {
-            if tune.moved { pushSnapshot(&state, tune.snapshot) }
-            state.mode = .idle
-            state.hover = hit(state, at: point, zoom: zoom)
-            return
+        default:
+            break
         }
         guard button == .left else { return }
 
@@ -272,7 +298,7 @@ public enum Editor {
         case .pen(let pen):
             if pen.moved < 4 / zoom && pen.steps.isEmpty && pen.created.isEmpty {
                 let start = pen.nodes.first
-                cancelPen(&state)
+                cancelPen(&state, zoom)
                 if let start { state.caret = start }
             } else {
                 if let tip = pen.nodes.last,
@@ -282,7 +308,7 @@ public enum Editor {
                    let best = penBest(point, tip: tip, previous: nil, &state, zoom).candidate {
                     penStep(best, &state, zoom)
                 }
-                commitPen(&state)
+                commitPen(&state, zoom)
             }
         case .pressing(let press):
             if !press.moved {
@@ -392,11 +418,21 @@ public enum Editor {
             let penActive: Bool
             if case .pen = state.mode { penActive = true } else { penActive = false }
             if !typingActive, !namingActive, !penActive { state.caret = nil }
-            if case .pen = state.mode { cancelPen(&state) }
-            if case .grabbing(let grab) = state.mode { state.document = grab.snapshot }
-            if case .tuning(let tune) = state.mode { state.document = tune.snapshot }
-            state.mode = .idle
-            state.hover = hit(state, at: state.pointer, zoom: zoom)
+            // A cancel keeps the press it came from, so a held drag can go on.
+            switch state.mode {
+            case .pen:
+                cancelPen(&state, zoom)
+            case .grabbing(let grab):
+                state.mode = .idle
+                restore(grab.snapshot, &state, zoom)
+            case .tuning(let tune):
+                state.mode = .pressing(PressState(start: tune.start, hit: .bond(tune.bond), moved: true))
+                restore(tune.snapshot, &state, zoom)
+            case .typing, .naming:
+                state.mode = .idle
+            case .idle, .pressing:
+                break
+            }
             return
         }
 
@@ -644,32 +680,16 @@ public enum Editor {
         }
         // A drag shows a preview. Delete cancels it and never erases its start.
         if case .pen = state.mode {
-            cancelPen(&state)
-            state.hover = hit(state, at: state.pointer, zoom: zoom)
+            cancelPen(&state, zoom)
             return
         }
 
         if case .bond(let bond) = state.hover {
-            erase(&state) { EditorDocument.deleteBond($0, bond) }
+            erase(&state, zoom) { EditorDocument.deleteBond($0, bond) }
         } else if let caret = state.caret, EditorDocument.atom(state.document, caret) != nil {
-            erase(&state) { EditorDocument.deleteAtom($0, caret) }
+            erase(&state, zoom) { EditorDocument.deleteAtom($0, caret) }
         } else if case .atom(let atom) = state.hover {
-            erase(&state) { EditorDocument.deleteAtom($0, atom) }
-        } else {
-            return
-        }
-        state.hover = hit(state, at: state.pointer, zoom: zoom)
-    }
-
-    /// Every erase goes through here. When it takes the caret atom, including
-    /// an atom pruned with its last bond, the caret moves to a former neighbor
-    /// that survives, or else goes away.
-    static func erase(_ state: inout EditorState, _ remove: (Document) -> Document) {
-        let neighbors = state.caret.map { EditorDocument.neighbors(state.document, $0) } ?? []
-        pushUndo(&state)
-        state.document = EditorDocument.prune(remove(state.document))
-        if let caret = state.caret, EditorDocument.atom(state.document, caret) == nil {
-            state.caret = neighbors.first { EditorDocument.atom(state.document, $0) != nil }
+            erase(&state, zoom) { EditorDocument.deleteAtom($0, atom) }
         }
     }
 
@@ -751,10 +771,10 @@ public enum Editor {
             let made = pen.newBondCount > 0
             if made {
                 target = pen.nodes.last
-                commitPen(&state)
+                commitPen(&state, zoom)
             } else {
                 target = pen.created.isEmpty ? pen.nodes.first : nil
-                cancelPen(&state)
+                cancelPen(&state, zoom)
             }
         }
 

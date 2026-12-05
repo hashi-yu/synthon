@@ -6,14 +6,15 @@ extension Editor {
     static func startPen(
         _ atomID: AtomID,
         startCreated: Document?,
-        at point: Point2D,
+        from press: PressState,
         _ state: inout EditorState
     ) {
         state.mode = .pen(PenState(
             nodes: [atomID],
             created: startCreated == nil ? [] : [atomID],
-            down: point,
-            snapshot: startCreated ?? state.document
+            down: press.start,
+            snapshot: startCreated ?? state.document,
+            press: press
         ))
     }
 
@@ -169,11 +170,10 @@ extension Editor {
         }
     }
 
-    static func commitPen(_ state: inout EditorState) {
+    static func commitPen(_ state: inout EditorState, _ zoom: Double) {
         guard case .pen(let pen) = state.mode else { return }
         guard pen.newBondCount > 0 else {
-            state.document = pen.snapshot
-            state.mode = .idle
+            cancelPen(&state, zoom)
             return
         }
         pushSnapshot(&state, pen.snapshot)
@@ -181,10 +181,11 @@ extension Editor {
         state.mode = .idle
     }
 
-    static func cancelPen(_ state: inout EditorState) {
+    /// Takes the drag back. The press it grew from stays, as in the prototype.
+    static func cancelPen(_ state: inout EditorState, _ zoom: Double) {
         guard case .pen(let pen) = state.mode else { return }
-        state.document = pen.snapshot
-        state.mode = .idle
+        state.mode = .pressing(pen.press)
+        restore(pen.snapshot, &state, zoom)
     }
 
     // MARK: - Grab

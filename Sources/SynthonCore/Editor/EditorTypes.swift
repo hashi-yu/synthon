@@ -174,6 +174,9 @@ public struct PenState: Sendable {
     public var down: Point2D
     public var moved: Double
     public var snapshot: Document
+    /// The press the drag grew from. A cancel goes back to it, so the held
+    /// button still acts as that press.
+    public var press: PressState
 
     public init(
         nodes: [AtomID],
@@ -181,7 +184,8 @@ public struct PenState: Sendable {
         created: Set<AtomID> = [],
         down: Point2D,
         moved: Double = 0,
-        snapshot: Document
+        snapshot: Document,
+        press: PressState
     ) {
         self.nodes = nodes
         self.steps = steps
@@ -189,6 +193,7 @@ public struct PenState: Sendable {
         self.down = down
         self.moved = moved
         self.snapshot = snapshot
+        self.press = press
     }
 
     public var newBondCount: Int {
