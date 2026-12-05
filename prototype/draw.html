@@ -1197,16 +1197,20 @@
     const bad = parsed && parsed.free < orderSum(atom.id) + pendingAt(atom).reduce((s, q) => s + q.order, 0);
     drawGroups(lg, atom, bad ? css('--destructive-text', '#dc2626') : live ? ACCENT : INK, live);
   }
+  // A preview label faces away from its parent and from the bonds that grow from it.
+  function sproutGroups(pv) {
+    return pv.pts.map((q, i) => {
+      const shownLabel = q.label || q.echo;
+      if (!shownLabel) return null;
+      const prev = q.par == null || q.par < 0 ? pv.atom : pv.pts[q.par], kids = pv.pts.filter(c => c.par === i);
+      return groupsOf(shownLabel, q.order + kids.reduce((n, c) => n + c.order, 0), (prev.x - q.x) + kids.reduce((n, c) => n + c.x - q.x, 0), true);
+    });
+  }
   function drawSprout() {
     const pts = preview.pts, skel = preview.mode === 'skeleton';
     let from = preview.atom, fromTrim = trimFor(preview.atom);
     const parOf = q => q.par == null || q.par < 0 ? preview.atom : pts[q.par];
-    const lgs = pts.map((q, i) => {
-      const shownLabel = q.label || q.echo;
-      if (!shownLabel) return null;
-      const prev = parOf(q), kids = pts.filter(c => c.par === i);
-      return groupsOf(shownLabel, q.order + kids.reduce((n, c) => n + c.order, 0), (prev.x - q.x) + kids.reduce((n, c) => n + c.x - q.x, 0), true);
-    });
+    const lgs = sproutGroups(preview);
     ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.6;
     pts.forEach((q, i) => {
       from = parOf(q); fromTrim = from === preview.atom ? trimFor(preview.atom) : (lgs[q.par] ? 9.5 : 0);
@@ -1417,7 +1421,8 @@
         typing: typing ? curText() : null,
         typed: typing ? [typing.text, ...typing.segs.map(g => '␣=#'[g.order - 1] + g.text)].join('') : null,
         grow: typing && typing.segs.length ? curIx() : null,
-        preview: preview ? { mode: preview.mode, label: preview.label || null, pts: (preview.pts || []).map(q => (q.label || q.echo || []).join('')) } : null,
+        preview: preview ? { mode: preview.mode, label: preview.label || null, pts: (preview.pts || []).map(q => (q.label || q.echo || []).join('')),
+          shown: preview.pts ? sproutGroups(preview).map(g => g ? g.groups.map(x => x.t + x.sub).join('') : '') : [] } : null,
       };
     },
   };

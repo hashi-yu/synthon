@@ -346,6 +346,13 @@ ok('click focus: Esc removes the focus', s.caret===null, s.caret);
   await click(g0.x,g0.y); await keys(['Delete']); s = await raw();
   ok('Delete on the caret atom skips a pruned neighbor and lands on a survivor', s.atoms.length===1 && s.atoms[0].id===o.id && s.caret===o.id, [s.atoms.length,s.caret,o.id]); }
 
+{ await clear(); await move(300,240); await keys(['6']); await click(300,240); s = await raw();
+  const right = s.atoms.slice().sort((u,v)=>v.px-u.px || u.id-v.id)[0], nb = nbs(s,right.id);
+  const first = s.atoms.find(a=>a.id===nb[0]);
+  await click(right.x,right.y); await keys(['Delete']); s = await raw();
+  ok('Delete on the caret atom moves the caret to the first surviving neighbor in document order', nb.length===2 && s.caret===nb[0] && first.x===300 && first.y===206 && s.atoms.some(a=>a.id===nb[1]), [right,nb,first,s.caret]);
+  await keys(['1']); }
+
 { const g0 = await placeBond(); s = await raw();
   await move(g0.x,g0.y); await keys([' ','o']); await move(g0.x,g0.y+17); await keys(['Enter']); s = await raw();
   const o = s.atoms.find(a=>a.label==='O'), nb0 = s.bonds.length, hv = s.hover;
@@ -532,6 +539,9 @@ await keys([' ','Enter']); s = await raw();
   await keys(['c','l','Enter']); s = await raw();
   ok('letters go to the atom the ring is on', at1 && at0 && t1==='␣o␣' && atStart && t2==='n␣o␣' && back0 && back1 && lab(s)==='Cl:1 N:2 O:2', [at1,at0,t1,atStart,t2,back0,back1,lab(s)]); }
 
+{ const g0 = await placeBond(); await click(g0.x,g0.y); await keys(['n',' ','n',' ']); s = await raw();
+  ok('a preview label faces away from the bond that grows from it', s.preview && s.preview.pts[0]==='N' && s.preview.shown[0]==='HN', s.preview); }
+
 { const { g0 } = await fresh(); await keys([' ',' ']);
   await keys(['ArrowLeft']); await keys(['ArrowUp']); s = await raw(); const onStart = s.grow===-1;
   for (const c of ['ArrowRight','ArrowLeft','ArrowUp','ArrowDown','ArrowRight','ArrowLeft']) await keys([c]);
@@ -546,6 +556,10 @@ await keys([' ','Enter']); s = await raw();
 { const { g0 } = await fresh(); await keys([' ',' ','Escape']); s = await raw(); const e1 = [s.typed,s.grow];
   await keys(['Escape']); s = await raw();
   ok('two marks: Esc sends the ring back to the start and keeps the run', e1[0]==='␣␣' && e1[1]===-1 && s.typed==='␣␣' && s.grow===-1 && s.atoms.length===2, [e1,s.typed,s.grow,s.atoms.length]); }
+
+{ const g0 = await placeBond(); await click(g0.x,g0.y); await keys([' ',' ','p','h']); s = await raw(); const g1 = s.grow;
+  await keys(['Escape']); s = await raw();
+  ok('two marks: Esc does nothing while the newest atom is the name ph', g1===1 && s.grow===1 && s.typed==='␣␣ph', [g1,s.grow,s.typed]); }
 
 { const { g0 } = await fresh(); await keys([' ',' ','Escape','o']);
   await undo(); s = await raw(); const z1 = [s.typed,s.grow];
