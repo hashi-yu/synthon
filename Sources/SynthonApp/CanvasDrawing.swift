@@ -16,7 +16,7 @@ extension CanvasNSView {
         let marks = Editor.overlayMarks(editor, zoom: Double(zoom))
         SchemeRenderer.draw(
             document: preview.room?.document ?? editor.document,
-            layout: schemeLayout,
+            layout: layoutAroundPreview(),
             options: RenderOptions(
                 showDiff: showDiff,
                 hovered: legacyHit(editor.hover),
@@ -298,15 +298,16 @@ extension CanvasNSView {
                 layout,
                 at: position,
                 color: bad ? Theme.crimson : Theme.cobalt,
-                underline: true
+                underline: true,
+                background: Theme.paper
             )
         case .sprout(let atom, let points, let alternatives, _, _, let head, _):
             drawTypedHead(atom: atom, head: head)
-            drawTypedChain(atom: atom, points: points)
+            drawTypedChain(atom: atom, head: head, points: points)
             drawTypedAlternatives(alternatives)
         case .skeleton(let atom, let core, _, let wherePoints, let points, let alternatives, _, let head, _, let position):
             drawTypedHead(atom: atom, head: head)
-            drawTypedChain(atom: atom, points: points)
+            drawTypedChain(atom: atom, head: head, points: points)
             if let position, let at = points.last?.point ?? atomPosition(atom) {
                 drawText(
                     "\(position) 位",
@@ -328,16 +329,20 @@ extension CanvasNSView {
             layout,
             at: position,
             color: layout.isOverValent ? Theme.crimson : Theme.cobalt,
-            underline: true
+            underline: true,
+            background: Theme.paper
         )
     }
 
-    private func drawTypedChain(atom: AtomID, points: [PreviewPoint]) {
+    private func drawTypedChain(atom: AtomID, head: TypingHead?, points: [PreviewPoint]) {
         guard let start = atomPosition(atom) else { return }
+        // The start atom's label is the one the preview shows, so a relabeled
+        // start trims its new bonds as any labeled atom does.
+        let startLayout = head?.layout ?? editor.document.molecule(containing: atom)?.labelLayout(for: atom)
         for (index, point) in points.enumerated() {
             let from = point.parent < 0 ? start : points[point.parent].point
             let fromTrim = point.parent < 0
-                ? trimFor(atom)
+                ? trimFor(startLayout)
                 : (points[point.parent].layout != nil ? 9.5 : 0)
             let tipTrim = point.layout != nil ? 9.5 : 0
             let length = (point.point - from).length
@@ -531,6 +536,29 @@ extension CanvasNSView {
 
     // MARK: - Utilities
 
+    /// The compound number sits below the molecule and everything the typed
+    /// preview adds to it, so it stays clear of the preview's labels and locant.
+    private func layoutAroundPreview() -> SchemeLayout {
+        var layout = schemeLayout
+        let atom: AtomID
+        var added: [Point2D]
+        switch preview.typed {
+        case .sprout(let start, let points, _, _, _, _, _):
+            atom = start
+            added = points.map(\.point)
+        case .skeleton(let start, _, _, let wherePoints, let points, _, _, _, _, _):
+            atom = start
+            added = points.map(\.point) + Array(wherePoints.values)
+        default:
+            return layout
+        }
+        guard let molecule = editor.document.molecule(containing: atom),
+              let box = layout.moleculeBounds[molecule.id] else { return layout }
+        added += [Point2D(x: box.minX, y: box.minY), Point2D(x: box.maxX, y: box.maxY)]
+        layout.moleculeBounds[molecule.id] = BoundingBox(points: added)
+        return layout
+    }
+
     /// The atom whose document label the typed preview replaces or relabels.
     private func suppressedTypedAtom() -> AtomID? {
         switch preview.typed {
@@ -577,9 +605,8 @@ extension CanvasNSView {
         }
     }
 
-    private func trimFor(_ atom: AtomID) -> Double {
-        guard let molecule = editor.document.molecule(containing: atom),
-              let layout = molecule.labelLayout(for: atom) else { return 0 }
+    private func trimFor(_ layout: LabelLayout?) -> Double {
+        guard let layout, !layout.groups.isEmpty else { return 0 }
         let group = layout.groups[min(layout.anchor, layout.groups.count - 1)]
         let width = (group.text as NSString).size(withAttributes: [.font: Theme.font(size: 13)]).width
         return max(9, Double(width) / 2 + 3.5)
