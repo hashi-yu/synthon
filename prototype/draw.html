@@ -43,7 +43,7 @@
   let place = BOND(1);
   let hover = { kind: 'none' };
   let pointer = { x: -999, y: -999 };
-  let pen = null, press = null, typing = null, hot = null, word = null;
+  let pen = null, press = null, typing = null, word = null;
   let grab = null, tune = null, nudge = null, note = '';
   let caret = null;
   const caretLive = () => caret != null && !!A(caret);
@@ -116,12 +116,12 @@
     doc.atoms = doc.atoms.filter(a => a.label || bondsOf(a.id).length > 0); version++;
   };
   const snapshot = () => JSON.stringify(doc);
-  const restore = s => { doc = JSON.parse(s); version++; };
+  const restore = s => { doc = JSON.parse(s); version++; if (caret != null && !A(caret)) caret = null; };
   const pushUndo = () => history.push(snapshot());
   const undo = () => {
     if (pen) { penCancel(); return; }
     nudge = null;
-    if (history.length) { restore(history.pop()); hot = null; typing = null; }
+    if (history.length) { restore(history.pop()); typing = null; }
   };
 
   let ringCache = { v: -1, rings: [], byBond: new Map() };
@@ -312,7 +312,7 @@
       newPoint: { x: atom.x + L * Math.cos(slot.fresh), y: atom.y + L * Math.sin(slot.fresh) } };
   }
   // A typed chain: one segment per bond symbol. Each segment keeps its own
-  // turn, which the arrow keys change.
+  // turn, which , and . change.
   function chainFrom(atom, segs, room = null) {
     const norm = normAng, pts = [];
     let alts = [];
@@ -799,7 +799,7 @@
         });
         pv.core.bonds.forEach(b => { addBond(map.get(b.a), map.get(b.b)).order = b.order; });
       }
-      hot = null; return;
+      return;
     }
     if (JSON.stringify(pv.label) === JSON.stringify(pv.atom.label)) return;
     pushUndo(); A(pv.atom.id).label = pv.label; version++;
@@ -834,7 +834,7 @@
     return out;
   }
   function penStart(atomId, startCreated, p) {
-    typing = null; hot = null;
+    typing = null;
     pen = { snap: startCreated ? startCreated : snapshot(), nodes: [atomId], steps: [], created: new Set(), down: { x: p.x, y: p.y }, moved: 0 };
     if (startCreated) pen.created.add(atomId);
   }
@@ -873,7 +873,7 @@
     if (penNewBonds() === 0) { penCancel(); return; }
     history.push(pen.snap);
     const tip = last(pen.nodes);
-    hot = tip; setCaret(tip); pen = null;
+    setCaret(tip); pen = null;
   }
   function penCancel() { restore(pen.snap); pen = null; }
 
@@ -899,9 +899,8 @@
     if (e.button !== 0) return;
     if ((e.altKey || e.metaKey) && !pen) {
       const h = hit(p), seed = h.kind === 'atom' ? h.atom.id : h.kind === 'bond' ? h.bond.a : h.kind === 'ring' ? h.ring[0] : null;
-      if (seed != null) { grab = { ids: component(seed), copy: e.altKey, start: p, last: p, snap: snapshot(), moved: false }; hot = null; draw(); return; }
+      if (seed != null) { grab = { ids: component(seed), copy: e.altKey, start: p, last: p, snap: snapshot(), moved: false }; draw(); return; }
     }
-    hot = null;
     const h = hit(p);
     press = { p, h, moved: false };
     if (h.kind === 'atom') penStart(h.atom.id, null, p);
@@ -950,7 +949,7 @@
     draw();
   });
   function startTyping(bond) {
-    let target = caretLive() ? caret : hover.kind === 'atom' ? hover.atom.id : (hot != null && A(hot) && dist(pointer, A(hot)) <= 40 ? hot : null);
+    let target = caretLive() ? caret : hover.kind === 'atom' ? hover.atom.id : null;
     if (pen) {
       const made = penNewBonds() > 0;
       target = made ? last(pen.nodes) : (pen.created.size ? null : pen.nodes[0]);
@@ -1033,9 +1032,9 @@
       }
       else if (word) { word.text = word.text.slice(0, -1); if (!word.text) word = null; }
       else if (pen) penCancel();
-      else if (caretLive()) { const nb = neighbors(caret)[0]; pushUndo(); removeAtom(caret); prune(); hot = null; caret = null; if (nb && A(nb.id)) setCaret(nb.id); hover = hit(pointer); }
-      else if (hover.kind === 'atom') { pushUndo(); removeAtom(hover.atom.id); prune(); hot = null; hover = hit(pointer); }
       else if (hover.kind === 'bond') { pushUndo(); removeBond(hover.bond.id); prune(); hover = hit(pointer); }
+      else if (caretLive()) { const nbs = neighbors(caret); pushUndo(); removeAtom(caret); prune(); caret = null; const survivor = nbs.find(n => A(n.id)); if (survivor) setCaret(survivor.id); hover = hit(pointer); }
+      else if (hover.kind === 'atom') { pushUndo(); removeAtom(hover.atom.id); prune(); hover = hit(pointer); }
       draw(); return;
     }
     if (digit && word) word = null;
@@ -1082,7 +1081,7 @@
   document.getElementById('clear').addEventListener('click', () => {
     if (pen) penCancel();
     if (doc.atoms.length) { pushUndo(); doc.atoms = []; doc.bonds = []; version++; }
-    hot = null; typing = null; word = null; nudge = null; caret = null; hover = { kind: 'none' }; draw(); cv.focus();
+    typing = null; word = null; nudge = null; caret = null; hover = { kind: 'none' }; draw(); cv.focus();
   });
 
   // ---------- rendering ----------
@@ -1308,14 +1307,29 @@
       const a = A(hover.atom.id);
       ctx.fillStyle = ACCENT; ctx.globalAlpha = 0.16; ctx.beginPath(); ctx.arc(a.x, a.y, 10, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
     }
-    if (!pen && hot != null && A(hot) && !(hover.kind === 'atom' && hover.atom.id === hot)) {
-      const a = A(hot);
-      ctx.strokeStyle = ACCENT; ctx.globalAlpha = 0.5; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(a.x, a.y, 8, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
+    if (!pen) {
+      const runStart = typing && typing.segs.length ? typing.atom : null;
+      if (runStart != null && A(runStart)) {
+        const a = A(runStart), lab = !!(a.label || typing.text);
+        ctx.fillStyle = ACCENT; ctx.globalAlpha = 0.55;
+        ctx.beginPath(); ctx.arc(a.x, a.y + (lab ? 13 : 0), 3, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
+      } else if (caretLive()) {
+        const a = A(caret);
+        ctx.strokeStyle = ACCENT; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.arc(a.x, a.y, 9, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
+      }
     }
-    if (!pen && caretLive()) {
-      const a = A(caret), run = typing && typing.segs.length && typing.atom === caret;
-      if (run) { const lab = !!(a.label || typing.text); ctx.fillStyle = ACCENT; ctx.globalAlpha = 0.55; ctx.beginPath(); ctx.arc(a.x, a.y + (lab ? 13 : 0), 3, 0, TAU); ctx.fill(); ctx.globalAlpha = 1; }
-      else { ctx.strokeStyle = ACCENT; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(a.x, a.y, 9, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1; }
+    if (pen) {
+      const n = pen.nodes, tip = A(last(n)), prev = n.length > 1 ? A(n[n.length - 2]) : null;
+      ctx.fillStyle = ACCENT; ctx.globalAlpha = 0.45;
+      for (const c of candidates(tip, prev)) { ctx.beginPath(); ctx.arc(c.x, c.y, 2.2, 0, TAU); ctx.fill(); }
+      ctx.globalAlpha = 0.3; ctx.strokeStyle = ACCENT; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+      line(tip.x, tip.y, pointer.x, pointer.y); ctx.setLineDash([]);
+      ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(tip.x, tip.y, 3.2, 0, TAU); ctx.fill();
+      if (pen.created.size >= 3) {
+        ctx.font = `11px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText(`C${pen.created.size}`, tip.x + 9, tip.y - 11);
+      }
     }
     setHint();
     if (savedRoom) savedRoom.forEach(o => { const a = A(o.id); a.x = o.x; a.y = o.y; });
@@ -1345,7 +1359,7 @@
         return { atom: preview.room.grabbed, angle: deg(preview.room.angle), newAngle: deg(preview.room.newAngle),
           x: p.x, y: p.y, newX: preview.room.newPoint.x, newY: preview.room.newPoint.y };
       })() : null,
-      pen: pen ? 'drag' : null, hover: hover.kind + (hover.how ? ':' + hover.how : ''), tune: (() => { const i = tuneInfo(); return i ? { onAngle: i.onAngle, onLen: i.onLen, bondAngle: i.bondAngle } : null; })(), pointer: { x: Math.round(pointer.x), y: Math.round(pointer.y) }, word: word ? word.text : null, typing: typing ? curText() : null,
+      pen: pen ? 'drag' : null, rail: pen ? (() => { const tip = A(last(pen.nodes)), prev = pen.nodes.length > 1 ? A(pen.nodes[pen.nodes.length - 2]) : null; return { candidates: candidates(tip, prev).length, created: pen.created.size }; })() : null, startDot: typing && typing.segs.length && A(typing.atom) ? typing.atom : null, hover: hover.kind + (hover.how ? ':' + hover.how : ''), tune: (() => { const i = tuneInfo(); return i ? { onAngle: i.onAngle, onLen: i.onLen, bondAngle: i.bondAngle } : null; })(), pointer: { x: Math.round(pointer.x), y: Math.round(pointer.y) }, word: word ? word.text : null, typing: typing ? curText() : null,
       typed: typing ? [typing.text, ...typing.segs.map(g => '␣=#'[g.order - 1] + g.text)].join('') : null,
       grow: typing && typing.segs.length ? curIx() : null,
       preview: preview ? { mode: preview.mode, label: preview.label || null, pts: (preview.pts || []).map(q => (q.label || q.echo || []).join('')) } : null,
