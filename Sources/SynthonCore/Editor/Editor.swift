@@ -338,7 +338,7 @@ public enum Editor {
             if penActive || namingActive { return }
             if typingActive, case .typing(var typing) = state.mode {
                 if !modifiers.contains(.shift),
-                   EditorSkeletons.core(for: tipText(typing)) == nil,
+                   EditorSkeletons.runCore(for: tipText(typing)) == nil,
                    let target = growTargets(typing, state, zoom)[navDirection(for: key) ?? .right] {
                     typing.cur = target
                     state.mode = .typing(typing)
@@ -359,7 +359,7 @@ public enum Editor {
 
         if key == .escape {
             if case .typing(var typing) = state.mode, !typing.segments.isEmpty {
-                typing.cur = -1
+                if EditorSkeletons.runCore(for: tipText(typing)) == nil { typing.cur = -1 }
                 state.mode = .typing(typing)
                 return
             }
@@ -408,7 +408,7 @@ public enum Editor {
         }
 
         if case .tab(let shift) = key, case .typing(var typing) = state.mode,
-           EditorSkeletons.core(for: currentText(typing)) != nil {
+           currentCore(typing) != nil {
             snap(&typing)
             cycleForm(&typing, direction: shift ? -1 : 1, state, zoom)
             state.mode = .typing(typing)
@@ -418,8 +418,7 @@ public enum Editor {
         if let order = bondSymbol(key) {
             if case .naming = state.mode { return }
             if case .typing(var typing) = state.mode {
-                if !currentText(typing).isEmpty,
-                   EditorSkeletons.core(for: currentText(typing)) != nil { return }
+                if !currentText(typing).isEmpty, currentCore(typing) != nil { return }
                 snap(&typing)
                 typing.segments.append(TypingSegment(order: order, from: growFrom(typing)))
                 typing.cur = nil
@@ -492,6 +491,12 @@ public enum Editor {
         return index >= 0 ? typing.segments[index].text : typing.text
     }
 
+    /// The skeleton named at the run caret, only while the caret is on the
+    /// newest atom of the run. Elsewhere a skeleton name is plain text.
+    static func currentCore(_ typing: TypingState) -> CoreSkeleton? {
+        typing.caretIndex == typing.segments.count - 1 ? EditorSkeletons.runCore(for: currentText(typing)) : nil
+    }
+
     static func tipText(_ typing: TypingState) -> String {
         typing.segments.last?.text ?? typing.text
     }
@@ -559,7 +564,7 @@ public enum Editor {
     ) -> [EditorGeometry.NavDirection: Int] {
         guard !typing.segments.isEmpty,
               let preview = typedPreview(state, zoom),
-              case .sprout(let atom, let points, _, _, _, _, _, _) = preview else {
+              case .sprout(let atom, let points, _, _, _, _, _) = preview else {
             return [:]
         }
         let current = typing.caretIndex

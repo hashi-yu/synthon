@@ -6,7 +6,7 @@ enum EditorSkeletons {
         "benzene", "pyridine", "pyrrole", "furan", "thiophene", "imidazole",
         "naphthalene", "indole", "quinoline"
     ]
-    static let aliases = ["py": "pyridine", "naph": "naphthalene", "ph": "benzene"]
+    static let aliases = ["py": "pyridine", "naph": "naphthalene"]
 
     /// Locant number by core atom index, from the prototype's `POS` table.
     static let positions: [String: [Int: Int]] = [
@@ -32,6 +32,11 @@ enum EditorSkeletons {
 
     static func defaultForm(for text: String) -> SkeletonForm {
         textForm(for: text) != nil && text == "ph" ? .text : .structure
+    }
+
+    /// In a typed run, ph is also benzene. On empty canvas it is not a skeleton name.
+    static func runCore(for text: String) -> CoreSkeleton? {
+        core(for: text == "ph" ? "benzene" : text)
     }
 
     static func core(for text: String) -> CoreSkeleton? {
@@ -83,7 +88,6 @@ enum EditorSkeletons {
     static func knownPrefix(_ text: String) -> Bool {
         names.contains { $0.hasPrefix(text) }
             || aliases.keys.contains { $0.hasPrefix(text) }
-            || "ph".hasPrefix(text)
     }
 }
 
