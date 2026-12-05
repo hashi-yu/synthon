@@ -50,7 +50,7 @@ The Phase 0 app guessed intent from freehand mouse strokes. Two rewrites of the 
 
 Only `Enter` commits typed input. A replacement that the valence cannot carry is applied and drawn in red. With a bond set, an empty-canvas click places one standard bond from the pointer at screen angle -30°.
 
-With a caret, typing goes to the caret atom even while the pointer is over another atom. Pointer movement never removes the caret. Without a caret, typing goes to the hovered atom. A typed run is a tree: the caret atom starts it, each new bond names the atom it grows from, and the run keeps its own caret. Bare arrows move that caret with the document's rule and never leave the run. A bond still in the preview already counts against the hydrogen count shown at its atom.
+With a caret, typing goes to the caret atom even while the pointer is over another atom. Pointer movement never removes the caret. Without a caret, typing goes to the hovered atom. A drag leaves the caret on the atom it reached, so typing continues there. A typed run is a tree: the caret atom starts it, each new bond names the atom it grows from, and the run keeps its own caret. Bare arrows move that caret with the document's rule and never leave the run. A bond still in the preview already counts against the hydrogen count shown at its atom.
 
 `Tab` on a skeleton name steps through its forms and skips forms that look the same: the text label where one exists, then each attachment position in locant order. `ph` comes out as the text `Ph` first. `py`, `naph`, `benzene`, `pyridine`, and `naphthalene` come out as the ring first and offer the text `Py`, `Naph`, or `Ph` after the positions.
 

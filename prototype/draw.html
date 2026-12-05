@@ -871,7 +871,9 @@
   const penNewBonds = () => pen.steps.filter(s => s.bond).length;
   function penCommit() {
     if (penNewBonds() === 0) { penCancel(); return; }
-    history.push(pen.snap); hot = last(pen.nodes); pen = null;
+    history.push(pen.snap);
+    const tip = last(pen.nodes);
+    hot = tip; setCaret(tip); pen = null;
   }
   function penCancel() { restore(pen.snap); pen = null; }
 
