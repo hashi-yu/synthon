@@ -110,6 +110,23 @@ private final class Sequence {
             "\(s.atoms.count)"
         )
 
+        editor.clear()
+        editor.move(200, 200)
+        editor.keys(["1", "6"])
+        editor.click(200, 200)
+        let hoverIn = editor.snapshot.hover
+        editor.click(200, 200)
+        let toggledOn = editor.snapshot.bonds.map { "\($0.order.rawValue)" }.joined(separator: ",")
+        editor.click(200, 200)
+        s = editor.snapshot
+        report.verify(
+            "click inside a ring toggles the alternating double bonds",
+            hoverIn == "ring" && toggledOn == "1,2,1,2,1,2"
+                && s.bonds.allSatisfy { $0.order == .single } && s.atoms.count == 6,
+            "\(hoverIn) \(toggledOn) \(s.bonds.map(\.order))"
+        )
+        editor.keys(["1"])
+
         // A place
         editor.clear()
         editor.move(150, 200)
@@ -164,7 +181,7 @@ private final class Sequence {
         s = editor.snapshot
         report.verify(
             "drag lays a zigzag chain",
-            s.atoms.count == 16 && s.bonds.allSatisfy { abs($0.length - 36) < 0.1 },
+            s.atoms.count == 16 && s.bonds.allSatisfy { standardLength($0.length) },
             "\(s.atoms.count) atoms lengths \(s.bonds.map(\.length))"
         )
 
@@ -222,6 +239,7 @@ private final class Sequence {
         // D enter only
         editor.click(chain[1].point.x, chain[1].point.y)
         editor.keys([" "])
+        editor.wait(2.6)
         s = editor.snapshot
         report.verify(
             "waiting does not commit",
@@ -336,6 +354,37 @@ private final class Sequence {
             "\(s.atoms.count) atoms \(s.labels)"
         )
 
+        do {
+            func dragRing(_ modifier: EditorModifiers) -> Snapshot {
+                editor.clear()
+                editor.move(200, 200)
+                editor.keys(["1", "6"])
+                editor.click(200, 200)
+                editor.down(200, 200, modifiers: modifier)
+                for step in 1...24 {
+                    let t = Double(step) / 24
+                    editor.move(200 + 120 * t, 200 + 30 * t, modifiers: modifier)
+                }
+                editor.up(320, 230, modifiers: modifier)
+                return editor.snapshot
+            }
+            s = dragRing([.option])
+            report.verify(
+                "alt-drag from inside a ring duplicates the ring",
+                s.atoms.count == 12 && s.bonds.count == 12 && s.rings == [6, 6] && s.rawCaret == nil,
+                "\(s.atoms.count) \(s.bonds.count) \(s.rings) \(String(describing: s.rawCaret))"
+            )
+            s = dragRing([.command])
+            let meanX = s.atoms.map(\.point.x).reduce(0, +) / Double(max(s.atoms.count, 1))
+            let meanY = s.atoms.map(\.point.y).reduce(0, +) / Double(max(s.atoms.count, 1))
+            report.verify(
+                "cmd-drag from inside a ring moves the ring",
+                s.atoms.count == 6 && s.bonds.count == 6 && abs(meanX - 320) < 1 && abs(meanY - 230) < 1
+                    && s.rawCaret == nil,
+                "\(s.atoms.count) \(s.bonds.count) \(meanX) \(meanY) \(String(describing: s.rawCaret))"
+            )
+        }
+
         // I skeleton on an atom
         editor.clear()
         editor.move(200, 200)
@@ -359,7 +408,7 @@ private final class Sequence {
             s.atoms.count == n1 + 6
                 && s.ringSizes == [6, 6]
                 && s.labels.contains("N:2")
-                && s.bonds.allSatisfy { abs($0.length - 36) < 0.1 },
+                && s.bonds.allSatisfy { standardLength($0.length) },
             "\(s.atoms.count) atoms rings \(s.ringSizes) \(s.labels) lengths \(s.bonds.map(\.length))"
         )
 
@@ -372,8 +421,7 @@ private final class Sequence {
         report.verify(
             "Tab changes the attachment atom",
             s.atoms.count == n1 + 6
-                && (abs(nitrogenA.point.x - nitrogenB.point.x) > 0.001
-                    || abs(nitrogenA.point.y - nitrogenB.point.y) > 0.001),
+                && (px(nitrogenA.point.x) != px(nitrogenB.point.x) || px(nitrogenA.point.y) != px(nitrogenB.point.y)),
             "\(nitrogenA.point) vs \(nitrogenB.point)"
         )
 
@@ -649,7 +697,7 @@ private final class Sequence {
         )
         report.verify(
             "the first substituent moves to make room",
-            firstMoved.point.distance(to: first2.point) > 1,
+            hypot(Double(px(firstMoved.point.x) - px(first2.point.x)), Double(px(firstMoved.point.y) - px(first2.point.y))) > 1,
             "\(first2.point) \(firstMoved.point)"
         )
 
@@ -873,12 +921,12 @@ private final class Sequence {
             s = editor.snapshot
             let longer = s.overlay
             editor.up(200 + 120 * scale, 200 + 30 * scale)
-            let carbon = longer.railCarbonCount
+            let carbon = longer.railCarbonText
             report.verify(
                 "drag shows the live rail preview and carbon count",
                 !first.railCandidates.isEmpty && first.railGuide != nil && first.railTip != nil
                     && !longer.railCandidates.isEmpty && longer.railGuide != nil && longer.railTip != nil
-                    && carbon == 5,
+                    && carbon == "C5",
                 "first \(first.railCandidates.count) guide \(first.railGuide != nil) tip \(first.railTip != nil) longer \(longer.railCandidates.count) carbon \(String(describing: carbon))"
             )
         }
@@ -916,12 +964,13 @@ private final class Sequence {
             editor.up(g1.point.x, g1.point.y - 40)
             s = editor.snapshot
             let tip = s.atoms.last!
+            let marksOverTip = s.ringMarks.count
             editor.move(tip.point.x + 80, tip.point.y + 80)
             s = editor.snapshot
             let ringMarks = s.ringMarks
             report.verify(
                 "a committed drag leaves one caret on the tip and no rail",
-                s.caret == tip.id && ringMarks.count == 1
+                s.caret == tip.id && ringMarks.count == 1 && marksOverTip == 1
                     && abs((ringMarks.first?.x ?? -999) - tip.point.x) < 0.5
                     && abs((ringMarks.first?.y ?? -999) - tip.point.y) < 0.5
                     && s.rail == nil && !editor.isPenActive,
@@ -1040,22 +1089,59 @@ private final class Sequence {
         }
 
         do {
+            let g0 = placeBond()
+            editor.move(g0.point.x, g0.point.y)
+            editor.keys([" ", "o"])
+            editor.move(g0.point.x, g0.point.y + 17 * scale)
+            editor.keys(["Enter"])
+            s = editor.snapshot
+            let o = s.atoms.first { $0.label == "O" }!
+            let nb0 = s.bonds.count
+            let hoverAfterReturn = s.hover
+            editor.keys(["Delete"])
+            s = editor.snapshot
+            report.verify(
+                "Delete right after Return erases the new bond under the pointer",
+                hoverAfterReturn == "bond" && s.bonds.count == nb0 - 1
+                    && s.atoms.contains { $0.id == o.id && $0.label == "O" },
+                "\(hoverAfterReturn) \(s.bonds.count) \(nb0) \(s.atoms.map(\.label))"
+            )
+        }
+
+        do {
+            let g0 = placeBond()
+            let g1 = editor.snapshot.atoms[1]
+            editor.move(g0.point.x, g0.point.y)
+            editor.keys([" ", "Enter"])
+            editor.click(g1.point.x, g1.point.y)
+            let c0 = editor.snapshot.rawCaret
+            editor.move((g0.point.x + g1.point.x) / 2, (g0.point.y + g1.point.y) / 2)
+            editor.keys(["Delete"])
+            s = editor.snapshot
+            report.verify(
+                "a bond Delete that prunes the caret atom moves the caret to the surviving neighbor",
+                c0 == g1.id && !s.atoms.contains { $0.id == g1.id } && s.rawCaret == g0.id,
+                "\(String(describing: c0)) \(g1.id) \(String(describing: s.rawCaret)) \(g0.id) \(s.atoms.count)"
+            )
+        }
+
+        do {
             _ = placeBond()
             s = editor.snapshot
             let g0 = s.atoms[0]
             editor.click(g0.point.x, g0.point.y)
             editor.keys([" ", "Enter"])
             s = editor.snapshot
-            let tip = s.caret
+            let tip = s.rawCaret
             editor.undo()
             s = editor.snapshot
-            let dropped = s.caret
+            let dropped = s.rawCaret
             editor.click(440, 230)
             s = editor.snapshot
             report.verify(
                 "undo drops the caret when its atom is gone",
-                tip != nil && dropped == nil && s.caret == nil,
-                "\(String(describing: tip)) \(String(describing: dropped)) \(String(describing: s.caret))"
+                tip != nil && dropped == nil && s.rawCaret == nil,
+                "\(String(describing: tip)) \(String(describing: dropped)) \(String(describing: s.rawCaret))"
             )
         }
 
@@ -1073,9 +1159,9 @@ private final class Sequence {
             let at = s.atoms.first { $0.id == g0.id }!
             report.verify(
                 "a run started from hover shows the start dot",
-                s.caret == nil && start?.atom == g0.id && s.grow == 0
-                    && abs((start.flatMap { driverPosition($0.atom) }?.x ?? -999) - at.point.x) < 0.5
-                    && abs((start.flatMap { driverPosition($0.atom) }?.y ?? -999) - at.point.y) < 0.5,
+                s.caret == nil && s.grow == 0
+                    && abs((start?.point.x ?? -999) - at.point.x) < 0.5 * scale
+                    && abs((start?.point.y ?? -999) - at.point.y) < 0.5 * scale,
                 "\(String(describing: s.caret)) \(String(describing: start)) \(at.point) \(String(describing: s.grow))"
             )
         }
@@ -1451,14 +1537,16 @@ private final class Sequence {
             editor.keys(["ArrowLeft", "ArrowUp"])
             s = editor.snapshot
             let onStart = s.grow == -1
+            var stayed = s.rawCaret == g0.id
             for key in ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "ArrowRight", "ArrowLeft"] {
                 editor.keys([key])
+                stayed = stayed && editor.snapshot.rawCaret == g0.id
             }
             s = editor.snapshot
             report.verify(
                 "grow ring: reaches the start atom and never leaves the run",
                 onStart && (s.grow ?? -9) >= -1 && (s.grow ?? 9) <= 1
-                    && s.caret == g0.id && s.atoms.count == 2,
+                    && s.caret == g0.id && s.atoms.count == 2 && stayed,
                 "\(onStart) \(String(describing: s.grow)) \(String(describing: s.caret)) \(s.atoms.count)"
             )
         }
@@ -1569,7 +1657,7 @@ private final class Sequence {
             s = editor.snapshot
             let added = s.atoms.filter {
                 $0.id != r0.id
-                    && hypot($0.point.x - r0.point.x, $0.point.y - r0.point.y) < 60
+                    && hypot($0.point.x - r0.point.x, $0.point.y - r0.point.y) < 60 * scale
                     && $0.degree == 1
             }
             let gap = added.count == 2
@@ -1577,7 +1665,7 @@ private final class Sequence {
                 : -1
             report.verify(
                 "grow ring: a second bond from a ring atom does not land on the first",
-                back && s.atoms.count == n0 + 2 && gap > 20,
+                back && s.atoms.count == n0 + 2 && gap > 20 * scale,
                 "\(back) \(s.atoms.count) \(n0) \(gap) \(added.map(\.point))"
             )
         }
@@ -1595,11 +1683,15 @@ private final class Sequence {
             let c3 = s.previewLabels.joined(separator: "|")
             editor.keys(["Enter"])
             s = editor.snapshot
+            let shownAfter = s.atoms.map(\.shown)
+            _ = fresh()
+            editor.keys([" ", "c", "Enter"])
+            let onRing = editor.snapshot.atoms.map(\.shown)
             report.verify(
                 "a lone c shows as C only while the ring is on it, and commits as a plain carbon",
                 c1 == "C" && c2 == "Cl" && c3 == "|" && s.atoms.count == 4
-                    && s.atoms.allSatisfy { editor.shown($0.id) == "" },
-                "\(String(describing: c1)) \(String(describing: c2)) \(c3) \(s.atoms.count) \(s.atoms.map { editor.shown($0.id) })"
+                    && shownAfter.allSatisfy { $0.isEmpty } && onRing == ["", "", ""],
+                "\(String(describing: c1)) \(String(describing: c2)) \(c3) \(s.atoms.count) \(shownAfter) \(onRing)"
             )
         }
 
@@ -1609,7 +1701,7 @@ private final class Sequence {
             let a = s.atoms[0]
             let b = s.atoms[1]
             func same(_ u: AtomView, _ v: AtomView) -> Bool {
-                hypot(u.point.x - v.point.x, u.point.y - v.point.y) < 0.5
+                hypot(u.point.x - v.point.x, u.point.y - v.point.y) < 0.5 * scale
             }
             editor.move(a.point.x, a.point.y)
             editor.keys([" ", "ArrowRight", "Enter"])
@@ -1726,6 +1818,34 @@ private final class Sequence {
         }
 
         do {
+            editor.clear()
+            editor.move(200, 300)
+            editor.down(200, 300)
+            for step in 1...40 {
+                let t = Double(step) / 40
+                editor.move(200 + 30 * 5.2 * scale * t, 300 + 2 * scale * t)
+            }
+            editor.up(200 + 30 * 5.2 * scale, 300 + 2 * scale)
+            editor.keys(["Escape"])
+            s = editor.snapshot
+            let byX = s.atoms.sorted { $0.point.x < $1.point.x }
+            let a = byX[2]
+            let b = byX[3]
+            let nb0 = s.bonds.count
+            editor.move(0.4 * a.point.x + 0.6 * b.point.x, 0.4 * a.point.y + 0.6 * b.point.y)
+            for _ in 0..<20 { editor.keys(["Period"]) }
+            let hoverAfterNudge = editor.snapshot.hover
+            editor.keys(["Delete"])
+            s = editor.snapshot
+            report.verify(
+                "keys comma: a nudged bond stays the hover target and Delete erases it",
+                hoverAfterNudge == "bond" && s.bonds.count == nb0 - 1
+                    && !s.bonds.contains { ($0.a == a.id && $0.b == b.id) || ($0.a == b.id && $0.b == a.id) },
+                "\(hoverAfterNudge) \(s.bonds.count) \(nb0)"
+            )
+        }
+
+        do {
             _ = placeBond()
             let g0 = editor.snapshot.atoms[0]
             editor.move(g0.point.x, g0.point.y)
@@ -1771,6 +1891,23 @@ private final class Sequence {
                 "ph tab: Space py comes out as the ring first",
                 s.rings == [6] && s.labels == "N:2",
                 "\(s.rings) \(s.labels)"
+            )
+        }
+        do {
+            editor.clear()
+            editor.keys(["1"])
+            editor.move(220, 250)
+            editor.keys(["p", "h", "Enter"])
+            let afterReturn = editor.snapshot.atoms.count
+            editor.clear()
+            editor.move(220, 250)
+            editor.keys(["p", "h"])
+            editor.click(220, 250)
+            s = editor.snapshot
+            report.verify(
+                "ph tab: ph on empty canvas is not a skeleton name",
+                afterReturn == 0 && s.atoms.count == 2 && s.rings.isEmpty,
+                "\(afterReturn) \(s.atoms.count) \(s.rings)"
             )
         }
         do {
@@ -1879,6 +2016,16 @@ private final class Sequence {
         editor.snapshot.atoms.first { $0.id == id }?.point
     }
 
+    /// A coordinate in prototype pixels, rounded as the prototype's state does.
+    private func px(_ value: Double) -> Int {
+        Int((value / scale).rounded())
+    }
+
+    /// A bond length that rounds to the prototype's 34 px at one decimal.
+    private func standardLength(_ length: Double) -> Bool {
+        (length / scale * 10).rounded() == 340
+    }
+
     private func angle(_ from: Point2D, _ to: Point2D) -> Int {
         Int((atan2(to.y - from.y, to.x - from.x) * 180 / .pi).rounded())
     }
@@ -1891,6 +2038,8 @@ private struct AtomView {
     var tokens: [String]?
     var point: Point2D
     var degree: Int
+    /// The label drawn at the atom, read from the production preview.
+    var shown: String
 
     var label: String { tokens?.joined() ?? "C" }
 }
@@ -1914,7 +2063,10 @@ private struct Snapshot {
     var bonds: [BondView]
     /// Ring sizes in the prototype's discovery order.
     var rings: [Int]
+    /// The caret only while its atom exists, as the prototype reports it.
     var caret: AtomID?
+    /// The caret id as stored, even when its atom is gone.
+    var rawCaret: AtomID?
     var typing: String?
     var typed: String?
     var grow: Int?
@@ -1938,8 +2090,10 @@ private struct Snapshot {
             .joined(separator: " ")
     }
 
+    /// Labels and positions rounded in prototype pixels.
     var shape: String {
-        atoms.map { "\($0.label)\(Int($0.point.x.rounded()))\(Int($0.point.y.rounded()))" }
+        let scale = DocumentEngine.structuralScale
+        return atoms.map { "\($0.label)\(Int(($0.point.x / scale).rounded())),\(Int(($0.point.y / scale).rounded()))" }
             .sorted()
             .joined(separator: " ")
     }
@@ -1962,13 +2116,15 @@ private final class EditorDriver {
     var zoom = 1.0
 
     var snapshot: Snapshot {
+        let drawn = Editor.preview(state, zoom: zoom)
         let atoms = state.document.molecules.flatMap { molecule in
             molecule.atoms.map { atom in
                 AtomView(
                     id: atom.id,
                     tokens: atom.tokens,
                     point: molecule.worldPosition(of: atom),
-                    degree: molecule.degree(of: atom.id)
+                    degree: molecule.degree(of: atom.id),
+                    shown: drawn.label(of: atom.id, in: state.document)?.groups.map { $0.text + $0.sub }.joined() ?? ""
                 )
             }
         }
@@ -2010,6 +2166,7 @@ private final class EditorDriver {
             bonds: bonds,
             rings: rings,
             caret: liveCaret,
+            rawCaret: state.caret,
             typing: typingText,
             typed: typedText,
             grow: grow,
@@ -2087,47 +2244,15 @@ private final class EditorDriver {
     var roomPreview: RoomPreview? { Editor.preview(state, zoom: zoom).room }
     var hoverName: String { state.hover.kindName }
 
-    /// The label drawn at an atom, including the typed preview and its pending
-    /// bonds, mirroring the prototype's `labelGroups`.
+    /// The label drawn at an atom, read from the production preview.
     func shown(_ atomID: AtomID) -> String {
-        guard let molecule = state.document.molecule(containing: atomID),
-              let atom = molecule.atom(atomID) else { return "" }
-        var tokens = atom.tokens
-        var pendingOrders = 0
-        var pendingDX = 0.0
-        var pendingCount = 0
-        if let typed = Editor.preview(state, zoom: zoom).typed {
-            switch typed {
-            case .replace(let target, let label, _, _) where target == atomID:
-                tokens = label ?? ["C"]
-            case .sprout(let target, let points, _, _, _, let head, _) where target == atomID:
-                if let head { tokens = head.tokens ?? ["C"] }
-                for point in points where point.parent == -1 {
-                    pendingOrders += point.order.rawValue
-                    pendingDX += point.point.x - molecule.worldPosition(of: atom).x
-                    pendingCount += 1
-                }
-            case .skeleton(let target, _, _, _, let points, _, _, let head, _, _) where target == atomID:
-                if let head { tokens = head.tokens ?? ["C"] }
-                for point in points where point.parent == -1 {
-                    pendingOrders += point.order.rawValue
-                    pendingDX += point.point.x - molecule.worldPosition(of: atom).x
-                    pendingCount += 1
-                }
-            default:
-                break
-            }
-        }
-        let neighbors = molecule.neighbors(of: atomID).compactMap { molecule.atom($0) }
-        let dx = neighbors.reduce(0.0) { $0 + ($1.localPosition.x - atom.localPosition.x) } + pendingDX
-        let orderSum = molecule.bondOrderSum(for: atomID) + pendingOrders
-        let layout = Chemistry.groups(
-            tokens: tokens,
-            orderSum: orderSum,
-            neighborDX: dx,
-            hasNeighbor: !neighbors.isEmpty || pendingCount > 0
-        )
-        return layout?.groups.map { $0.text + $0.sub }.joined() ?? ""
+        snapshot.atoms.first { $0.id == atomID }?.shown ?? ""
+    }
+
+    /// Lets the run loop turn for a while, as the prototype case waits for a
+    /// commit that must never come.
+    func wait(_ seconds: Double) {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds))
     }
 
     func send(_ event: EditorEvent) {
