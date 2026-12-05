@@ -22,13 +22,27 @@ public enum Editor {
         case .pointerUp(let point, let button, let modifiers):
             pointerUp(point, button, modifiers, &state, scale)
         case .key(let key, let modifiers):
+            // Whatever a key changes in the document, the hover target follows
+            // it, as a pointer move would. A , or . nudge keeps the nudged bond.
+            let before = state.document
             keyDown(key, modifiers, &state, scale)
+            if state.document != before, key != .comma, key != .period,
+               state.pointer.x > -900, followsPointer(state.mode) {
+                state.hover = hit(state, at: state.pointer, zoom: scale)
+            }
         case .undo:
             undo(&state, scale)
         case .redo:
             redo(&state, scale)
         case .clear:
             clear(&state)
+        }
+    }
+
+    static func followsPointer(_ mode: EditorMode) -> Bool {
+        switch mode {
+        case .pen, .grabbing, .tuning: return false
+        default: return true
         }
     }
 
@@ -628,30 +642,26 @@ public enum Editor {
         }
 
         if case .bond(let bond) = state.hover {
-            pushUndo(&state)
-            state.document = EditorDocument.prune(EditorDocument.deleteBond(state.document, bond))
-            state.hover = hit(state, at: state.pointer, zoom: zoom)
+            erase(&state) { EditorDocument.deleteBond($0, bond) }
+        } else if let caret = state.caret, EditorDocument.atom(state.document, caret) != nil {
+            erase(&state) { EditorDocument.deleteAtom($0, caret) }
+        } else if case .atom(let atom) = state.hover {
+            erase(&state) { EditorDocument.deleteAtom($0, atom) }
+        } else {
             return
         }
-        if let caret = state.caret, EditorDocument.atom(state.document, caret) != nil {
-            let survivors = EditorDocument.neighbors(state.document, caret)
-            pushUndo(&state)
-            state.document = EditorDocument.prune(EditorDocument.deleteAtom(state.document, caret))
-            state.caret = nil
-            if let survivor = survivors.first(where: { EditorDocument.atom(state.document, $0) != nil }) {
-                state.caret = survivor
-            }
-            state.hover = hit(state, at: state.pointer, zoom: zoom)
-            return
-        }
-        switch state.hover {
-        case .atom(let atom):
-            pushUndo(&state)
-            state.document = EditorDocument.prune(EditorDocument.deleteAtom(state.document, atom))
-            dropMissingCaret(&state)
-            state.hover = hit(state, at: state.pointer, zoom: zoom)
-        default:
-            break
+        state.hover = hit(state, at: state.pointer, zoom: zoom)
+    }
+
+    /// Every erase goes through here. When it takes the caret atom, including
+    /// an atom pruned with its last bond, the caret moves to a former neighbor
+    /// that survives, or else goes away.
+    static func erase(_ state: inout EditorState, _ remove: (Document) -> Document) {
+        let neighbors = state.caret.map { EditorDocument.neighbors(state.document, $0) } ?? []
+        pushUndo(&state)
+        state.document = EditorDocument.prune(remove(state.document))
+        if let caret = state.caret, EditorDocument.atom(state.document, caret) == nil {
+            state.caret = neighbors.first { EditorDocument.atom(state.document, $0) != nil }
         }
     }
 

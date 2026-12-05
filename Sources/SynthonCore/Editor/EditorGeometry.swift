@@ -7,8 +7,9 @@ enum EditorGeometry {
 
     static func radians(_ degrees: Double) -> Double { degrees * .pi / 180 }
 
-    /// Values this close count as equal, so the first of two tied options wins
-    /// as on the prototype's exact ties, whatever the rounding at 36 pt.
+    /// Quantities computed from coordinates count as equal this close, so an
+    /// exact geometric tie resolves as the prototype's comparison reads, not
+    /// on rounding at 36 pt: the first option wins and cone edges are inside.
     static let tie = 1e-9
 
     static func distance(_ a: Point2D, _ b: Point2D) -> Double {
@@ -102,7 +103,7 @@ enum EditorGeometry {
             var near: [(id: ID, theta: Double, index: Int)] = []
             for (index, entry) in nb.enumerated() {
                 let theta = angleDifference(entry.angle, direction.angle)
-                if theta <= radians(75) {
+                if theta <= radians(75) + tie {
                     near.append((entry.id, theta, index))
                 }
             }
@@ -117,7 +118,7 @@ enum EditorGeometry {
             var pick: (id: ID, score: Double)?
             for entry in others {
                 let theta = angleDifference(angle(origin, entry.point), direction.angle)
-                if theta > radians(60) { continue }
+                if theta > radians(60) + tie { continue }
                 let score = distance(origin, entry.point) * (1 + pow(theta / radians(45), 2))
                 if pick == nil || score < pick!.score - 1e-6 {
                     pick = (entry.id, score)
@@ -411,6 +412,8 @@ enum EditorGeometry {
                 rest.append(at(candidateAngle))
             }
         }
+        // No tolerance here: with no neighbors first[0] is the constant -30°,
+        // so these angles round exactly as the prototype's do.
         rest.sort {
             angleDifference($0.angle, first[0].angle) < angleDifference($1.angle, first[0].angle)
         }
