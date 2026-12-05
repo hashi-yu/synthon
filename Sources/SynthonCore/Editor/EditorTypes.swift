@@ -44,6 +44,8 @@ public enum EditorEvent: Hashable, Sendable {
     case pointerMove(point: Point2D, modifiers: EditorModifiers)
     case pointerUp(point: Point2D, button: EditorButton, modifiers: EditorModifiers)
     case key(EditorKey, modifiers: EditorModifiers)
+    /// Modifier keys went down or up with the pointer still.
+    case modifiers(EditorModifiers)
     case undo
     case redo
     case clear

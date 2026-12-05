@@ -336,6 +336,11 @@ final class CanvasNSView: NSView {
         refresh()
     }
 
+    override func flagsChanged(with event: NSEvent) {
+        send(.modifiers(modifiers(event)))
+        super.flagsChanged(with: event)
+    }
+
     override func scrollWheel(with event: NSEvent) {
         guard event.scrollingDeltaY != 0 else { return }
         let local = convert(event.locationInWindow, from: nil)

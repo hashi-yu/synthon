@@ -30,6 +30,15 @@ public enum Editor {
                state.pointer.x > -900, followsPointer(state.mode) {
                 state.hover = hit(state, at: state.pointer, zoom: scale)
             }
+        case .modifiers(let modifiers):
+            // Shift shows the reaction handle; the hover follows at once.
+            state.shiftHeld = modifiers.contains(.shift)
+            switch state.mode {
+            case .idle, .typing, .naming:
+                if state.pointer.x > -900 { state.hover = hit(state, at: state.pointer, zoom: scale) }
+            default:
+                break
+            }
         case .undo:
             undo(&state, scale)
         case .redo:
