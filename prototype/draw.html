@@ -1031,7 +1031,13 @@
       if (tid != null && A(tid)) setCaret(j >= 0 && made && made.made[j] != null ? made.made[j] : tid);
       draw(); return;
     }
-    if (e.code === 'Tab' && typing && curCore()) { e.preventDefault(); snap(); cycleForm(e.shiftKey ? -1 : 1); draw(); return; }
+    if (e.code === 'Tab') {
+      // Tab on the canvas never moves focus. It only steps a skeleton name.
+      const step = typing && curCore();
+      if (step || e.target === cv) e.preventDefault();
+      if (step) { snap(); cycleForm(e.shiftKey ? -1 : 1); draw(); }
+      return;
+    }
     const sym = bondSymbol(e);
     if (sym) {
       if (e.code === 'Space') e.preventDefault();

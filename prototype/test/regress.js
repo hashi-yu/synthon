@@ -644,6 +644,14 @@ await keys([' ','Enter']); s = await raw();
   ok('ph tab: ph on empty canvas is not a skeleton name', afterReturn===0 && s.atoms.length===2 && s.rings.length===0, [afterReturn,s.atoms.length,s.rings]); }
 { const g0 = await placeBond(); await move(g0.x,g0.y); await keys([' ','p','y']); await shift('Tab'); await keys(['Enter']); s = await raw();
   ok('ph tab: Shift+Tab on py gives the text Py', lab(s)==='Py:1' && s.atoms.length===3, [lab(s),s.atoms.length]); }
+
+// Page only: DOM focus does not exist in the Swift editor, which asserts instead that Tab with nothing typed changes nothing.
+{ await clear(); await click(353,365); s = await raw(); const before = shape(s);
+  const focus = () => p.evaluate(() => document.activeElement && document.activeElement.id);
+  await shift('Tab'); const f1 = await focus(); await keys(['Enter']);
+  await shift('Tab'); await shift('Tab'); await keys(['Enter']);
+  await keys(['Tab','Enter']); s = await raw(); const f2 = await focus();
+  ok('page only: Tab and Shift+Tab with nothing typed keep the canvas focus and change nothing', before && f1==='cv' && f2==='cv' && shape(s)===before && s.typed===null, [f1,f2,before,shape(s),s.typed]); }
 { const g0 = await placeBond(); await move(g0.x,g0.y); await keys([' ','i','n','d','o','l','e','Enter']); s = await raw();
   ok('ph tab: indole attaches at position 1 first', lab(s)==='N:3' && s.atoms.length===11, [lab(s),s.atoms.length]); }
 { const g0 = await placeBond(); await move(g0.x,g0.y); await keys([' ','i','n','d','o','l','e','Tab','Tab','Enter']); s = await raw();

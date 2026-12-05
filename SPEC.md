@@ -69,7 +69,7 @@ Rules that apply across the table:
 - A new bond from an atom that already has siblings avoids them by at least 50° and takes the roomiest direction.
 - A bond still in the preview already counts against the hydrogen count shown at the atom it grows from.
 - `,` and `.` turn the bond that leads to the run's caret. Outside a run they turn the bond under the pointer by 1°; with `Shift` they change its length by 1 pt; with `Option` they keep the direction beyond. The arrow keys no longer turn or resize anything.
-- `Tab` on a skeleton name steps through its forms and skips forms that look the same: the text label where one exists, then each attachment position in locant order. A position number shows only where the skeleton has a locant table; benzene has none. `ph` comes out as the text `Ph` first. `py`, `naph`, `benzene`, `pyridine`, and `naphthalene` come out as the ring first and offer the text `Py`, `Naph`, or `Ph` after the positions.
+- `Tab` on a skeleton name steps through its forms and skips forms that look the same. Anywhere else, `Tab` and `Shift`+`Tab` do nothing, and focus stays on the canvas. The forms are the text label where one exists, then each attachment position in locant order. A position number shows only where the skeleton has a locant table; benzene has none. `ph` comes out as the text `Ph` first. `py`, `naph`, `benzene`, `pyridine`, and `naphthalene` come out as the ring first and offer the text `Py`, `Naph`, or `Ph` after the positions.
 - Skeleton names: `benzene`, `pyridine` or `py`, `pyrrole`, `furan`, `thiophene`, `imidazole`, `naphthalene` or `naph`, `indole`, `quinoline`.
 
 ## Geometry
