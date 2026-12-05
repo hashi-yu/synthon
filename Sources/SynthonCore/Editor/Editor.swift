@@ -459,7 +459,6 @@ public enum Editor {
                 } else {
                     state.caret = nil
                 }
-                state.hover = hit(state, at: state.pointer, zoom: zoom)
                 return
             }
             return
