@@ -7,6 +7,11 @@ enum EditorGeometry {
 
     static func radians(_ degrees: Double) -> Double { degrees * .pi / 180 }
 
+    /// Quantities computed from coordinates count as equal this close, so an
+    /// exact geometric tie resolves as the prototype's comparison reads, not
+    /// on rounding at 36 pt: the first option wins and cone edges are inside.
+    static let tie = 1e-9
+
     static func distance(_ a: Point2D, _ b: Point2D) -> Double {
         (a - b).length
     }
@@ -22,12 +27,106 @@ enum EditorGeometry {
     }
 
     static func normalizedAngle(_ angle: Double) -> Double {
-        let value = angle.truncatingRemainder(dividingBy: twoPi)
-        return value < 0 ? value + twoPi : value
+        (angle.truncatingRemainder(dividingBy: twoPi) + twoPi).truncatingRemainder(dividingBy: twoPi)
     }
 
     static func point(_ origin: Point2D, angle: Double, length: Double) -> Point2D {
         Point2D(x: origin.x + length * cos(angle), y: origin.y + length * sin(angle))
+    }
+
+    // MARK: - Arrow navigation
+
+    enum NavDirection: Int, CaseIterable {
+        case right, down, left, up
+
+        var angle: Double {
+            switch self {
+            case .right: return 0
+            case .down: return .pi / 2
+            case .left: return .pi
+            case .up: return -.pi / 2
+            }
+        }
+
+        var key: EditorKey {
+            switch self {
+            case .right: return .arrowRight
+            case .down: return .arrowDown
+            case .left: return .arrowLeft
+            case .up: return .arrowUp
+            }
+        }
+    }
+
+    /// Every bonded neighbor gets an arrow of its own: the assignment with the
+    /// least total squared angle difference. An arrow left over leads to the
+    /// bonded neighbor nearest its direction within 75°, or, when none is that
+    /// close, to the nearest unbonded atom inside a 60° cone. Ported from the
+    /// prototype's `navAssign`; used for the document caret and the run caret.
+    static func navAssign<ID: Hashable>(
+        origin: Point2D,
+        linked: [(id: ID, point: Point2D)],
+        others: [(id: ID, point: Point2D)]
+    ) -> [NavDirection: ID] {
+        let nb = linked.map { entry -> (id: ID, angle: Double) in
+            (entry.id, angle(origin, entry.point))
+        }
+        var out: [NavDirection: ID] = [:]
+        let use = Array(nb.prefix(4))
+        var bestCost = Double.infinity
+        var bestPick: [Int]?
+
+        func search(_ index: Int, _ used: Int, _ cost: Double, _ pick: [Int]) {
+            if index == use.count {
+                if cost < bestCost - 1e-9 {
+                    bestCost = cost
+                    bestPick = pick
+                }
+                return
+            }
+            for (directionIndex, direction) in NavDirection.allCases.enumerated() {
+                if used & (1 << directionIndex) != 0 { continue }
+                let delta = angleDifference(use[index].angle, direction.angle)
+                search(index + 1, used | (1 << directionIndex), cost + delta * delta, pick + [directionIndex])
+            }
+        }
+        search(0, 0, 0, [])
+
+        if let bestPick {
+            for (index, directionIndex) in bestPick.enumerated() where index < use.count {
+                out[NavDirection.allCases[directionIndex]] = use[index].id
+            }
+        }
+
+        for direction in NavDirection.allCases {
+            if out[direction] != nil { continue }
+            var near: [(id: ID, theta: Double, index: Int)] = []
+            for (index, entry) in nb.enumerated() {
+                let theta = angleDifference(entry.angle, direction.angle)
+                if theta <= radians(75) + tie {
+                    near.append((entry.id, theta, index))
+                }
+            }
+            near.sort {
+                $0.theta == $1.theta ? $0.index < $1.index : $0.theta < $1.theta
+            }
+            if !near.isEmpty, near.count == 1 || near[1].theta - near[0].theta > radians(1) {
+                out[direction] = near[0].id
+                continue
+            }
+            if !near.isEmpty { continue }
+            var pick: (id: ID, score: Double)?
+            for entry in others {
+                let theta = angleDifference(angle(origin, entry.point), direction.angle)
+                if theta > radians(60) + tie { continue }
+                let score = distance(origin, entry.point) * (1 + pow(theta / radians(45), 2))
+                if pick == nil || score < pick!.score - 1e-6 {
+                    pick = (entry.id, score)
+                }
+            }
+            if let pick { out[direction] = pick.id }
+        }
+        return out
     }
 
     static func nearestAtom(
@@ -259,7 +358,7 @@ enum EditorGeometry {
                 if angleDifference(mirrored, sub) < radians(40) { continue }
                 if existing.contains(where: { angleDifference($0, mirrored) < radians(50) }) { continue }
                 let score = abs(inner - radians(120))
-                if best == nil || score < best!.score {
+                if best == nil || score < best!.score - tie {
                     best = (score, mirrored)
                 }
             }
@@ -271,7 +370,7 @@ enum EditorGeometry {
         for (index, value) in sorted.enumerated() {
             let next = index + 1 < sorted.count ? sorted[index + 1] : sorted[0] + twoPi
             let candidate = next - value
-            if candidate > gap {
+            if candidate > gap + tie {
                 gap = candidate
                 middle = value + candidate / 2
             }
@@ -302,7 +401,7 @@ enum EditorGeometry {
             notNear.map { distance($0.point, candidate.point) }.min() ?? 999
         }
 
-        var first = directions.ideal.map(at).sorted { room($0) > room($1) }
+        var first = directions.ideal.map(at).sorted { room($0) > room($1) + tie }
         if first.isEmpty { first = [at(radians(-30))] }
         var rest: [SproutCandidate] = []
         for index in 0..<12 {
@@ -313,6 +412,8 @@ enum EditorGeometry {
                 rest.append(at(candidateAngle))
             }
         }
+        // No tolerance here: with no neighbors first[0] is the constant -30°,
+        // so these angles round exactly as the prototype's do.
         rest.sort {
             angleDifference($0.angle, first[0].angle) < angleDifference($1.angle, first[0].angle)
         }
@@ -321,7 +422,13 @@ enum EditorGeometry {
 
     // MARK: - Hit
 
-    static func hit(_ document: Document, at point: Point2D, zoom: Double, placement: Placement) -> EditorHit {
+    static func hit(
+        _ document: Document,
+        at point: Point2D,
+        zoom: Double,
+        placement: Placement,
+        shiftHeld: Bool = false
+    ) -> EditorHit {
         if let atom = nearestAtom(document, to: point, within: 11 / zoom) {
             return .atom(atom.id)
         }
@@ -332,7 +439,7 @@ enum EditorGeometry {
             return .ring(ring)
         }
 
-        if let handle = reactionHandleHit(document, at: point) {
+        if shiftHeld, let handle = reactionHandleHit(document, at: point) {
             return .reactionHandle(handle)
         }
         if let arrow = reactionArrowHit(document, at: point) {
@@ -404,9 +511,13 @@ enum EditorGeometry {
         return .none
     }
 
+    /// The reaction handle is a target only while Shift is held and the pointer
+    /// is over that molecule or the handle itself.
     static func reactionHandleHit(_ document: Document, at point: Point2D) -> MoleculeID? {
         for molecule in document.molecules where !molecule.atoms.isEmpty {
-            if DocumentEngine.reactionHandleFrame(for: molecule).contains(point) {
+            let overMolecule = molecule.boundingBox.contains(point)
+            let overHandle = DocumentEngine.reactionHandleFrame(for: molecule).contains(point)
+            if overMolecule || overHandle {
                 return molecule.id
             }
         }

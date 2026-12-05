@@ -6,17 +6,15 @@ extension Editor {
     static func startPen(
         _ atomID: AtomID,
         startCreated: Document?,
-        at point: Point2D,
-        phase: PenPhase,
+        from press: PressState,
         _ state: inout EditorState
     ) {
-        state.hotAtom = nil
         state.mode = .pen(PenState(
-            phase: phase,
             nodes: [atomID],
             created: startCreated == nil ? [] : [atomID],
-            down: point,
-            snapshot: startCreated ?? state.document
+            down: press.start,
+            snapshot: startCreated ?? state.document,
+            press: press
         ))
     }
 
@@ -172,22 +170,22 @@ extension Editor {
         }
     }
 
-    static func commitPen(_ state: inout EditorState) {
+    static func commitPen(_ state: inout EditorState, _ zoom: Double) {
         guard case .pen(let pen) = state.mode else { return }
         guard pen.newBondCount > 0 else {
-            state.document = pen.snapshot
-            state.mode = .idle
+            cancelPen(&state, zoom)
             return
         }
         pushSnapshot(&state, pen.snapshot)
-        state.hotAtom = pen.nodes.last
+        state.caret = pen.nodes.last
         state.mode = .idle
     }
 
-    static func cancelPen(_ state: inout EditorState) {
+    /// Takes the drag back. The press it grew from stays, as in the prototype.
+    static func cancelPen(_ state: inout EditorState, _ zoom: Double) {
         guard case .pen(let pen) = state.mode else { return }
-        state.document = pen.snapshot
-        state.mode = .idle
+        state.mode = .pressing(pen.press)
+        restore(pen.snapshot, &state, zoom)
     }
 
     // MARK: - Grab
@@ -320,7 +318,8 @@ extension Editor {
         state.document.molecules[moleculeIndex].bonds[position].order = order
     }
 
-    static func placeCore(_ core: CoreSkeleton, at point: Point2D, _ state: inout EditorState) {
+    @discardableResult
+    static func placeCore(_ core: CoreSkeleton, at point: Point2D, _ state: inout EditorState) -> [Int: AtomID] {
         pushUndo(&state)
         var idMap: [Int: AtomID] = [:]
         var base: MoleculeID?
@@ -338,6 +337,7 @@ extension Editor {
                 EditorDocument.addBond(&state.document, from: first, to: second, order: bond.order)
             }
         }
+        return idMap
     }
 
     static func setTokens(_ atom: AtomID, _ tokens: [String]?, _ state: inout EditorState) {

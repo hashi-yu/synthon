@@ -12,15 +12,16 @@ extension CanvasNSView {
         context.cgContext.translateBy(x: pan.x, y: pan.y)
         context.cgContext.scaleBy(x: zoom, y: zoom)
 
-        let suppressed = replacedAtom()
+        let suppressed = suppressedTypedAtom()
+        let marks = Editor.overlayMarks(editor, zoom: Double(zoom))
         SchemeRenderer.draw(
             document: preview.room?.document ?? editor.document,
-            layout: schemeLayout,
+            layout: layoutAroundPreview(),
             options: RenderOptions(
                 showDiff: showDiff,
                 hovered: legacyHit(editor.hover),
                 hoveredMolecule: hoveredMolecule(),
-                showHandles: true,
+                showHandles: editor.shiftHeld,
                 labelBackground: Theme.paper,
                 suppressedLabels: suppressed.map { [$0] } ?? []
             )
@@ -29,11 +30,11 @@ extension CanvasNSView {
         drawHover()
         if let plan = preview.ringPlan { drawRingPlan(plan) }
         drawPendingPenBonds()
-        drawTypedPreview()
-        drawPenPreview()
+        drawTypedPreview(marks)
+        drawPenPreview(marks)
         drawNamingPreview()
         drawTunePreview()
-        drawHotAtom()
+        drawOverlayMarks(marks)
         drawReactionDrag()
 
         context.restoreGraphicsState()
@@ -127,19 +128,41 @@ extension CanvasNSView {
         }
     }
 
-    private func drawHotAtom() {
-        guard case .idle = editor.mode, let hot = editor.hotAtom else { return }
-        if case .atom(let hovered) = editor.hover, hovered == hot { return }
-        guard let position = atomPosition(hot) else { return }
-        let ring = NSBezierPath(ovalIn: NSRect(
-            x: position.x - 8,
-            y: position.y - 8,
-            width: 16,
-            height: 16
-        ))
-        ring.lineWidth = 1.2
-        Theme.cobalt.withAlphaComponent(0.5).setStroke()
-        ring.stroke()
+    /// The caret ring, start dot, run caret, and rail marks all come from
+    /// `Editor.overlayMarks`.
+    private func drawOverlayMarks(_ marks: EditorOverlay) {
+        if let center = marks.startDot?.point {
+            let circle = NSBezierPath(ovalIn: NSRect(
+                x: center.x - 3,
+                y: center.y - 3,
+                width: 6,
+                height: 6
+            ))
+            Theme.cobalt.withAlphaComponent(0.55).setFill()
+            circle.fill()
+        }
+        if let caret = marks.caret, let position = atomPosition(caret) {
+            let ring = NSBezierPath(ovalIn: NSRect(
+                x: position.x - 9,
+                y: position.y - 9,
+                width: 18,
+                height: 18
+            ))
+            ring.lineWidth = 1.2
+            Theme.cobalt.withAlphaComponent(0.55).setStroke()
+            ring.stroke()
+        }
+        if let run = marks.runCaret {
+            let ring = NSBezierPath(ovalIn: NSRect(
+                x: run.point.x - run.radius,
+                y: run.point.y - run.radius,
+                width: run.radius * 2,
+                height: run.radius * 2
+            ))
+            ring.lineWidth = 1.2
+            Theme.cobalt.withAlphaComponent(0.55).setStroke()
+            ring.stroke()
+        }
     }
 
     // MARK: - Ring plan
@@ -222,10 +245,10 @@ extension CanvasNSView {
         }
     }
 
-    private func drawPenPreview() {
-        guard let pen = preview.pen else { return }
+    private func drawPenPreview(_ marks: EditorOverlay) {
+        guard let tip = marks.railTip else { return }
         Theme.cobalt.withAlphaComponent(0.45).setFill()
-        for candidate in pen.candidates {
+        for candidate in marks.railCandidates {
             let dot = NSBezierPath(ovalIn: NSRect(
                 x: candidate.x - 2.2,
                 y: candidate.y - 2.2,
@@ -236,7 +259,7 @@ extension CanvasNSView {
         }
 
         let dashed = NSBezierPath()
-        dashed.move(to: point(pen.tip))
+        dashed.move(to: point(tip))
         dashed.line(to: point(editor.pointer))
         dashed.lineWidth = 1 / Double(zoom)
         dashed.setLineDash([3 / zoom, 4 / zoom], count: 2, phase: 0)
@@ -244,18 +267,18 @@ extension CanvasNSView {
         dashed.stroke()
 
         Theme.cobalt.setFill()
-        let tip = NSBezierPath(ovalIn: NSRect(
-            x: pen.tip.x - 3.2,
-            y: pen.tip.y - 3.2,
+        let tipDot = NSBezierPath(ovalIn: NSRect(
+            x: tip.x - 3.2,
+            y: tip.y - 3.2,
             width: 6.4,
             height: 6.4
         ))
-        tip.fill()
+        tipDot.fill()
 
-        if pen.createdCount >= 3 {
+        if let text = marks.railCarbonText {
             drawText(
-                "C\(pen.createdCount)",
-                at: Point2D(x: pen.tip.x + 9, y: pen.tip.y - 11),
+                text,
+                at: Point2D(x: tip.x + 9, y: tip.y - 11),
                 size: 11,
                 color: Theme.cobalt,
                 centered: false
@@ -265,40 +288,68 @@ extension CanvasNSView {
 
     // MARK: - Typed preview
 
-    private func drawTypedPreview() {
+    private func drawTypedPreview(_ marks: EditorOverlay) {
         guard let typed = preview.typed else { return }
         switch typed {
-        case .replace(_, _, let layout, let bad):
-            guard let atomID = replacedAtom(), let position = atomPosition(atomID), let layout else { return }
+        case .replace(let atomID, _, _, let bad):
+            guard let position = atomPosition(atomID),
+                  let layout = preview.label(of: atomID, in: editor.document) else { return }
             SchemeRenderer.drawGroups(
                 layout,
                 at: position,
                 color: bad ? Theme.crimson : Theme.cobalt,
-                underline: true
+                underline: true,
+                background: Theme.paper
             )
-        case .sprout(let atom, let points, let alternatives, _, let labelLayout, _):
-            drawTypedChain(atom: atom, points: points, alternatives: alternatives, layout: labelLayout)
-        case .skeleton(let atom, let core, _, let wherePoints, let points, let alternatives, _):
-            drawTypedChain(atom: atom, points: points, alternatives: alternatives, layout: nil)
+        case .sprout(let atom, let points, let alternatives, _, _, let head, _):
+            drawTypedHead(atom: atom, head: head)
+            drawTypedChain(atom: atom, head: head, points: points)
+            drawTypedAlternatives(alternatives)
+        case .skeleton(let atom, let core, _, let wherePoints, let points, let alternatives, _, let head, _, let position):
+            drawTypedHead(atom: atom, head: head)
+            drawTypedChain(atom: atom, head: head, points: points)
+            if let position, let at = points.last?.point ?? atomPosition(atom) {
+                drawText(
+                    "\(position) 位",
+                    at: Point2D(x: at.x + 9, y: at.y - 13),
+                    size: 12,
+                    color: Theme.cobalt,
+                    centered: false
+                )
+            }
             drawGhostSkeleton(core, positions: wherePoints)
+            drawTypedAlternatives(alternatives)
         }
+        _ = marks
     }
 
-    private func drawTypedChain(
-        atom: AtomID,
-        points: [PreviewPoint],
-        alternatives: [Point2D],
-        layout: LabelLayout?
-    ) {
+    private func drawTypedHead(atom: AtomID, head: TypingHead?) {
+        guard head != nil, let layout = preview.label(of: atom, in: editor.document),
+              let position = atomPosition(atom) else { return }
+        SchemeRenderer.drawGroups(
+            layout,
+            at: position,
+            color: layout.isOverValent ? Theme.crimson : Theme.cobalt,
+            underline: true,
+            background: Theme.paper
+        )
+    }
+
+    private func drawTypedChain(atom: AtomID, head: TypingHead?, points: [PreviewPoint]) {
         guard let start = atomPosition(atom) else { return }
-        var from = start
-        var trim = trimFor(atom)
+        // The start atom's label is the one the preview shows, so a relabeled
+        // start trims its new bonds as any labeled atom does.
+        let startLayout = preview.label(of: atom, in: editor.document)
         for (index, point) in points.enumerated() {
+            let from = point.parent < 0 ? start : points[point.parent].point
+            let fromTrim = point.parent < 0
+                ? trimFor(startLayout)
+                : (points[point.parent].layout != nil ? 9.5 : 0)
+            let tipTrim = point.layout != nil ? 9.5 : 0
             let length = (point.point - from).length
             guard length > 1e-9 else { continue }
             let unit = (point.point - from) / length
-            let tipTrim = index == points.count - 1 && layout != nil ? 9.5 : 0
-            let a = from + unit * trim
+            let a = from + unit * fromTrim
             let b = point.point - unit * tipTrim
             if point.order == .single, point.stereo != .none {
                 drawPreviewStereo(a, b, point.stereo)
@@ -319,14 +370,14 @@ extension CanvasNSView {
                     )
                 }
             }
-            from = point.point
-            trim = 0
+            if let layout = point.layout {
+                SchemeRenderer.drawGroups(layout, at: point.point, color: Theme.cobalt, underline: true)
+            }
+            _ = index
         }
+    }
 
-        if let layout, let tip = points.last?.point {
-            SchemeRenderer.drawGroups(layout, at: tip, color: Theme.cobalt, underline: true)
-        }
-
+    private func drawTypedAlternatives(_ alternatives: [Point2D]) {
         Theme.cobalt.withAlphaComponent(0.4).setFill()
         for alternative in alternatives {
             let dot = NSBezierPath(ovalIn: NSRect(
@@ -486,9 +537,41 @@ extension CanvasNSView {
 
     // MARK: - Utilities
 
-    private func replacedAtom() -> AtomID? {
-        if case .replace(let atom, _, _, _) = preview.typed { return atom }
-        return nil
+    /// The compound number sits below the molecule and everything the typed
+    /// preview adds to it, so it stays clear of the preview's labels and locant.
+    private func layoutAroundPreview() -> SchemeLayout {
+        var layout = schemeLayout
+        let atom: AtomID
+        var added: [Point2D]
+        switch preview.typed {
+        case .sprout(let start, let points, _, _, _, _, _):
+            atom = start
+            added = points.map(\.point)
+        case .skeleton(let start, _, _, let wherePoints, let points, _, _, _, _, _):
+            atom = start
+            added = points.map(\.point) + Array(wherePoints.values)
+        default:
+            return layout
+        }
+        guard let molecule = editor.document.molecule(containing: atom),
+              let box = layout.moleculeBounds[molecule.id] else { return layout }
+        added += [Point2D(x: box.minX, y: box.minY), Point2D(x: box.maxX, y: box.maxY)]
+        layout.moleculeBounds[molecule.id] = BoundingBox(points: added)
+        return layout
+    }
+
+    /// The atom whose document label the typed preview replaces or relabels.
+    private func suppressedTypedAtom() -> AtomID? {
+        switch preview.typed {
+        case .replace(let atom, _, _, _):
+            return atom
+        case .sprout(let atom, _, _, _, _, let head, _):
+            return head == nil ? nil : atom
+        case .skeleton(let atom, _, _, _, _, _, _, let head, _, _):
+            return head == nil ? nil : atom
+        default:
+            return nil
+        }
     }
 
     private func atomPosition(_ id: AtomID) -> Point2D? {
@@ -500,14 +583,17 @@ extension CanvasNSView {
         editor.document.molecule(containing: first)?.bond(between: first, and: second) != nil
     }
 
+    /// The handle shows only while Shift is held and the pointer is over a
+    /// molecule or its handle. It is what the hit test uses too.
     private func hoveredMolecule() -> MoleculeID? {
-        switch editor.hover {
-        case .atom(let atom): return editor.document.molecule(containing: atom)?.id
-        case .bond(let bond): return editor.document.molecule(containing: bond)?.id
-        case .ring(let ring): return ring.first.flatMap { editor.document.molecule(containing: $0)?.id }
-        case .reactionHandle(let molecule): return molecule
-        default: return nil
+        guard editor.shiftHeld else { return nil }
+        for molecule in editor.document.molecules where !molecule.atoms.isEmpty {
+            if molecule.boundingBox.contains(editor.pointer)
+                || DocumentEngine.reactionHandleFrame(for: molecule).contains(editor.pointer) {
+                return molecule.id
+            }
         }
+        return nil
     }
 
     private func legacyHit(_ hit: EditorHit) -> HitTarget {
@@ -520,9 +606,8 @@ extension CanvasNSView {
         }
     }
 
-    private func trimFor(_ atom: AtomID) -> Double {
-        guard let molecule = editor.document.molecule(containing: atom),
-              let layout = molecule.labelLayout(for: atom) else { return 0 }
+    private func trimFor(_ layout: LabelLayout?) -> Double {
+        guard let layout, !layout.groups.isEmpty else { return 0 }
         let group = layout.groups[min(layout.anchor, layout.groups.count - 1)]
         let width = (group.text as NSString).size(withAttributes: [.font: Theme.font(size: 13)]).width
         return max(9, Double(width) / 2 + 3.5)

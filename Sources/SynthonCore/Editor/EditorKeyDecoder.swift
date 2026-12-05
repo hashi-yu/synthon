@@ -20,6 +20,9 @@ public enum EditorKeyDecoder {
         case 125: return .arrowDown
         case 126: return .arrowUp
         case 49: return .space
+        // , and . decode by key code so Shift and non-US layouts keep them.
+        case 43: return .comma
+        case 47: return .period
         case 27:
             // JIS puts `=` on Shift+minus. An input method may report no
             // character at all, so fall back to the key code.
