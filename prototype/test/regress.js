@@ -648,10 +648,10 @@ await keys([' ','Enter']); s = await raw();
 // Page only: DOM focus does not exist in the Swift editor, which asserts instead that Tab with nothing typed changes nothing.
 { await clear(); await click(353,365); s = await raw(); const before = shape(s);
   const focus = () => p.evaluate(() => document.activeElement && document.activeElement.id);
-  await shift('Tab'); const f1 = await focus(); await keys(['Enter']);
+  await shift('Tab'); const f1 = await focus(); await keys(['Enter']); s = await raw(); const after1 = shape(s);
   await shift('Tab'); await shift('Tab'); await keys(['Enter']);
   await keys(['Tab','Enter']); s = await raw(); const f2 = await focus();
-  ok('page only: Tab and Shift+Tab with nothing typed keep the canvas focus and change nothing', before && f1==='cv' && f2==='cv' && shape(s)===before && s.typed===null, [f1,f2,before,shape(s),s.typed]); }
+  ok('page only: Tab and Shift+Tab with nothing typed keep the canvas focus and change nothing', before && f1==='cv' && after1===before && f2==='cv' && shape(s)===before && s.typed===null, [f1,after1,f2,before,shape(s),s.typed]); }
 { const g0 = await placeBond(); await move(g0.x,g0.y); await keys([' ','i','n','d','o','l','e','Enter']); s = await raw();
   ok('ph tab: indole attaches at position 1 first', lab(s)==='N:3' && s.atoms.length===11, [lab(s),s.atoms.length]); }
 { const g0 = await placeBond(); await move(g0.x,g0.y); await keys([' ','i','n','d','o','l','e','Tab','Tab','Enter']); s = await raw();
@@ -663,6 +663,7 @@ await keys([' ','Enter']); s = await raw();
   ok('ph tab: py attaches at position 2 first', nbs(s,ringAtom).includes(n.id), [ringAtom,n.id]); }
 }
 } catch (e) { res.push('FAIL threw ' + String(e)); }
+if (errs.length > errSeen) res.push('FAIL page error after the last case ' + JSON.stringify(errs.slice(errSeen)));
 res.push('errors ' + JSON.stringify(errs));
 await p.shot({type:"jpeg",maxEdge:960,quality:80});
 return res.join('\n');
