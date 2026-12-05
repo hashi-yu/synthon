@@ -17,7 +17,7 @@ Synthon is a macOS-only native chemical structure editor: Swift 5.10, AppKit, Co
 | Where | Input | Result |
 | --- | --- | --- |
 | Empty canvas | Click | Place the setting: one bond, or the previewed ring. The default is one single bond. |
-| Empty canvas | Type a skeleton name, then click or press `Return` | Place the skeleton at the pointer. |
+| Empty canvas | Type a skeleton name, then click or press `Return` | With no caret, place the skeleton at the pointer. With a caret, the name goes to the caret atom. |
 | Empty canvas | Drag | Lay a zigzag chain. |
 | Beside a bond | Click | When a ring is set, fuse it onto that bond. With a bond set there is no preview and the click does nothing. |
 | Beyond a chain end | Click | When a ring is set, place it with the end atom as one corner. With a bond set there is no preview and the click does nothing. |
@@ -29,10 +29,10 @@ Synthon is a macOS-only native chemical structure editor: Swift 5.10, AppKit, Co
 | Anywhere | `1`, `2` | Set the placement to a single or double bond. The setting stays until changed. |
 | Anywhere | `3` `4` `5` `7` `8` | Set a saturated ring of that size. The setting stays until changed. |
 | Anywhere | `6` | Set cyclohexane. Pressing `6` again switches between cyclohexane and benzene. |
-| Atom | Drag | Pull bonds along the rail directions. Moving back removes them. Reaching another atom bonds to it. |
+| Atom | Drag | Pull bonds along the rail directions. Moving back removes them. Reaching another atom bonds to it. A committed drag leaves the caret on the tip. |
 | Atom | Letters, `Return` | Replace the atom: `n`, `o`, `ome`, `cooh`. |
-| Atom | `Space`, optional letters, `Return` | Grow one single bond per `Space`. The letters label the last atom: `␣ome`, `␣␣oh`. |
-| Atom | `=` or `#` in place of `Space` | Grow a double or triple bond: `=o`, `␣#n`. When the atom at the run's caret has no free valence, the bond grows from the nearest atom before it that has one. |
+| Atom | `Space`, optional letters, `Return` | Grow one single bond per `Space`. The letters label the atom at the run's caret: `␣ome`, `␣␣oh`. |
+| Atom | `=` or `#` in place of `Space` | Grow a double or triple bond: `=o`, `␣#n`. When the atom at the run's caret has no free valence, the bond grows from the nearest atom before it that has one. When no atom before it has one, the bond grows from the start atom and is drawn in red. |
 | Atom, while growing | `←` `↑` `→` `↓` | Move the run's caret among the run's atoms and its start atom. It never leaves the run. |
 | Atom, while growing | `,` `.` | Turn the bond that leads to the run's caret to its next direction. |
 | Atom, while growing | `Esc` | Move the run's caret to the start atom and keep the run. With no bond yet, cancel the label. |
@@ -47,7 +47,7 @@ Synthon is a macOS-only native chemical structure editor: Swift 5.10, AppKit, Co
 | Bond | `,` `.` | Turn the bond under the pointer by 1°. With `Option`, keep the direction beyond. |
 | Bond | `Shift`+`,` `.` | Change the bond length by 1 pt. |
 | Inside a ring | Click | Add or remove the alternating double bonds. |
-| Atom or bond | `Delete` (Backspace or Forward Delete), with nothing typed | Erase it. |
+| Atom or bond | `Delete` (Backspace or Forward Delete), with nothing typed | Over a bond, erase that bond even when a caret exists. Otherwise erase the caret atom and move the caret to a former neighbor that survives. With no caret, erase the hovered atom. |
 | Molecule | `Option`-drag | Duplicate it. |
 | Molecule | `Command`-drag | Move it. |
 | Anywhere | `Command`+`Z`, `Shift`+`Command`+`Z` | Undo, redo. |
@@ -60,12 +60,12 @@ Rules that apply across the table:
 - Letters alone replace. A bond symbol before the letters grows. Case does not matter.
 - A replacement that the valence cannot carry is applied and drawn in red.
 - A right-click cancels a pen in progress. It does nothing else.
-- A typed run is a tree. The caret atom starts it; each new bond names the atom it grows from; the run keeps its own caret. Letters go to the atom at that caret. `Space`, `=`, and `#` grow from it, or from the nearest atom before it that still has a free valence. Bare arrows move the run's caret and never leave the run. `Return` commits the whole run as one undo step.
+- A typed run is a tree. The caret atom starts it; each new bond names the atom it grows from; the run keeps its own caret. Letters go to the atom at that caret. `Space`, `=`, and `#` grow from it, or from the nearest atom before it that still has a free valence. When no atom before it has one, the bond grows from the start atom and is drawn in red. Bare arrows move the run's caret and never leave the run. `Return` commits the whole run as one undo step.
 - With a caret, typed input goes to the caret atom even while the pointer is over another atom. Pointer movement never removes the caret. Without a caret, typed input goes to the hovered atom. A drag leaves the caret on the atom it reached, so typing continues there.
 - A new bond from an atom that already has siblings avoids them by at least 50° and takes the roomiest direction.
 - A bond still in the preview already counts against the hydrogen count shown at the atom it grows from.
 - `,` and `.` turn the bond that leads to the run's caret. Outside a run they turn the bond under the pointer by 1°; with `Shift` they change its length by 1 pt; with `Option` they keep the direction beyond. The arrow keys no longer turn or resize anything.
-- `Tab` on a skeleton name steps through its forms and skips forms that look the same: the text label where one exists, then each attachment position in locant order. `ph` comes out as the text `Ph` first. `py`, `naph`, `benzene`, `pyridine`, and `naphthalene` come out as the ring first and offer the text `Py`, `Naph`, or `Ph` after the positions.
+- `Tab` on a skeleton name steps through its forms and skips forms that look the same: the text label where one exists, then each attachment position in locant order. A position number shows only where the skeleton has a locant table; benzene has none. `ph` comes out as the text `Ph` first. `py`, `naph`, `benzene`, `pyridine`, and `naphthalene` come out as the ring first and offer the text `Py`, `Naph`, or `Ph` after the positions.
 - Skeleton names: `benzene`, `pyridine` or `py`, `pyrrole`, `furan`, `thiophene`, `imidazole`, `naphthalene` or `naph`, `indole`, `quinoline`.
 
 ## Geometry
@@ -75,7 +75,7 @@ Rules that apply across the table:
 - Rail directions from a new chain atom turn 60° left or right from the previous bond. A chain started on empty canvas uses 30°, 90°, 150°, 210°, 270°, and 330°.
 - From an existing atom, the ideal direction comes first: 120° from a single neighbor, the bisector of the largest gap otherwise. With three bonds, the ideal direction mirrors the existing substituent across the outward axis of the other two.
 - When the substituent among three bonds sits on that outward axis within 1°, a new single bond makes room: the substituent turns to the outward axis minus 30° and the new bond takes the plus 30° slot, or the assignment that turns the substituent by the smaller amount. On a tie the substituent turns counterclockwise. Everything beyond the substituent turns rigidly and no bond length changes. If the substituent is off the axis or its bond is in a ring, the mirror rule applies and nothing moves.
-- From an atom, each of the four arrows leads to one bonded neighbor: the assignment of neighbors to arrows with the least total squared angle difference. An arrow left over leads to the bonded neighbor nearest its direction within 75°, or, when none is that close, to the nearest unbonded atom inside a 60° cone, which may be in another molecule. A typed run uses the same rule over its own atoms and its start atom, and never leaves the run.
+- From an atom, each of the four arrows leads to one bonded neighbor: the assignment of neighbors to arrows with the least total squared angle difference. An arrow left over leads to the bonded neighbor nearest its direction within 75°, or, when none is that close, to the unbonded atom inside a 60° cone with the lowest distance weighted by its angle off the arrow, which may be in another molecule. A typed run uses the same rule over its own atoms and its start atom, and never leaves the run.
 - A typed branch avoids the siblings of the atom it grows from by at least 50° and takes the roomiest open direction.
 - The pen advances when the pointer is nearer to a candidate than to the tip, and steps back when the pointer is nearer to the previous atom. The prototype's hysteresis values apply.
 - A triple bond, and the bond after it, continue straight.

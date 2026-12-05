@@ -13,7 +13,7 @@ The Phase 0 app guessed intent from freehand mouse strokes. Two rewrites of the 
 | Where | Action | Result |
 | --- | --- | --- |
 | Empty canvas | Click | Place the setting: one bond, or the previewed ring. The default is one single bond. |
-| Empty canvas | Type a skeleton name, then click or press `Enter` | Place `benzene`, `py`, `pyrrole`, `furan`, `thiophene`, `imidazole`, `naph`, `indole`, or `quinoline`. |
+| Empty canvas | Type a skeleton name, then click or press `Enter` | With no caret, place `benzene`, `py`, `pyrrole`, `furan`, `thiophene`, `imidazole`, `naph`, `indole`, or `quinoline` at the pointer. With a caret, the name goes to the caret atom. |
 | Empty canvas | Drag | Lay a zigzag chain. |
 | Beside a bond | Click | When a ring is set, fuse it onto that bond. With a bond set there is no preview and the click does nothing. |
 | Beyond a chain end | Click | When a ring is set, place it with the end atom as one corner. With a bond set there is no preview and the click does nothing. |
@@ -25,10 +25,10 @@ The Phase 0 app guessed intent from freehand mouse strokes. Two rewrites of the 
 | Anywhere | `1`, `2` | Set a single or double bond. The setting stays until you change it. |
 | Anywhere | `3` `4` `5` `7` `8` | Set a saturated ring of that size. |
 | Anywhere | `6` | Set cyclohexane. Press `6` again to switch between cyclohexane and benzene. |
-| Atom | Drag | Pull bonds along fixed 120° directions. Move back to remove them. |
+| Atom | Drag | Pull bonds along fixed 120° directions. Move back to remove them. A committed drag leaves the caret on the tip. |
 | Atom | Type letters, `Enter` | Replace the atom: `n`, `o`, `ome`, `cooh`. |
-| Atom | `Space`, optional letters, `Enter` | Grow one single bond per `Space`. The letters label the last atom: `␣ome`, `␣␣oh`. |
-| Atom | `=` or `#` in place of `Space` | Grow a double or triple bond: `=o`, `␣#n`. When the atom at the run's caret has no free valence, the bond grows from the nearest atom before it that has one. |
+| Atom | `Space`, optional letters, `Enter` | Grow one single bond per `Space`. The letters label the atom at the run's caret: `␣ome`, `␣␣oh`. |
+| Atom | `=` or `#` in place of `Space` | Grow a double or triple bond: `=o`, `␣#n`. When the atom at the run's caret has no free valence, the bond grows from the nearest atom before it that has one. When no atom before it has one, the bond grows from the start atom and is drawn in red. |
 | Atom, while growing | `←` `↑` `→` `↓` | Move the run's caret among the run's atoms and its start atom. It never leaves the run. |
 | Atom, while growing | `,` `.` | Turn the bond that leads to the run's caret. |
 | Atom, while growing | `Esc` | Move the run's caret to the start atom and keep the run. With no bond yet, cancel the label. |
@@ -43,7 +43,7 @@ The Phase 0 app guessed intent from freehand mouse strokes. Two rewrites of the 
 | Bond | `,` `.` | Turn the bond under the pointer by 1°. With `Option`, keep the direction beyond. |
 | Bond | `Shift`+`,` `.` | Change the bond length by 1 pt. |
 | Inside a ring | Click | Add or remove the alternating double bonds. |
-| Atom or bond | `Delete` | Erase it. |
+| Atom or bond | `Delete` | With nothing typed: over a bond, erase that bond even when a caret exists. Otherwise erase the caret atom and move the caret to a former neighbor that survives. With no caret, erase the hovered atom. |
 | Molecule | `Option`-drag | Duplicate it. |
 | Molecule | `Command`-drag | Move it. |
 | Anywhere | `Command`+`Z`, `Esc` | Undo. Cancel the current input. |
@@ -52,7 +52,7 @@ Only `Enter` commits typed input. A replacement that the valence cannot carry is
 
 With a caret, typing goes to the caret atom even while the pointer is over another atom. Pointer movement never removes the caret. Without a caret, typing goes to the hovered atom. A drag leaves the caret on the atom it reached, so typing continues there. A typed run is a tree: the caret atom starts it, each new bond names the atom it grows from, and the run keeps its own caret. Bare arrows move that caret with the document's rule and never leave the run. A bond still in the preview already counts against the hydrogen count shown at its atom.
 
-`Tab` on a skeleton name steps through its forms and skips forms that look the same: the text label where one exists, then each attachment position in locant order. `ph` comes out as the text `Ph` first. `py`, `naph`, `benzene`, `pyridine`, and `naphthalene` come out as the ring first and offer the text `Py`, `Naph`, or `Ph` after the positions.
+`Tab` on a skeleton name steps through its forms and skips forms that look the same: the text label where one exists, then each attachment position in locant order. A position number shows only where the skeleton has a locant table; benzene has none. `ph` comes out as the text `Ph` first. `py`, `naph`, `benzene`, `pyridine`, and `naphthalene` come out as the ring first and offer the text `Py`, `Naph`, or `Ph` after the positions.
 
 When an atom already holds two skeleton bonds and one substituent on the outward axis, growing another bond turns the substituent to one side and puts the new bond on the other. Everything beyond the substituent turns with it. A typed branch avoids its siblings by at least 50° and takes the roomiest open direction.
 
