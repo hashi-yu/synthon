@@ -43,7 +43,7 @@ extension Editor {
 
         if case .typing = state.mode {
             result.typed = typedPreview(state, scale)
-            if case .sprout(_, _, _, _, _, let room) = result.typed {
+            if case .sprout(_, _, _, _, _, let room, _, _) = result.typed {
                 result.room = room
             }
         }
@@ -57,9 +57,50 @@ extension Editor {
             )
         }
 
+        let liveCaret = state.caret.flatMap { EditorDocument.atom(state.document, $0) == nil ? nil : $0 }
+        if case .typing(let typing) = state.mode, !typing.segments.isEmpty,
+           let atom = EditorDocument.atom(state.document, typing.atom) {
+            result.startDot = StartDot(
+                atom: typing.atom,
+                labeled: atom.tokens != nil || !typing.text.isEmpty
+            )
+            result.documentCaret = nil
+        } else {
+            result.documentCaret = liveCaret
+        }
+
         result.tune = tuneInfo(state, scale)
         result.hint = hint(state, typed: result.typed)
         return result
+    }
+
+    // MARK: - Overlay marks
+
+    /// Every mark drawn over the document comes from here, so drawing and the
+    /// tests read the same value. A missing or doubled mark is observable.
+    public static func overlayMarks(_ state: EditorState, zoom: Double) -> EditorOverlay {
+        let preview = preview(state, zoom: zoom)
+        var marks = EditorOverlay()
+        if let pen = preview.pen {
+            marks.railCandidates = pen.candidates
+            marks.railGuide = pen.tip
+            marks.railTip = pen.tip
+            if pen.createdCount >= 3 {
+                marks.railCarbonCount = pen.createdCount
+            }
+            return marks
+        }
+        marks.caret = preview.documentCaret
+        marks.startDot = preview.startDot
+        switch preview.typed {
+        case .sprout(_, _, _, _, _, _, _, let caret):
+            marks.runCaret = caret
+        case .skeleton(_, _, _, _, _, _, _, _, let caret, _):
+            marks.runCaret = caret
+        default:
+            break
+        }
+        return marks
     }
 
     // MARK: - Typed labels
@@ -70,55 +111,174 @@ extension Editor {
               let atomPoint = EditorDocument.worldPosition(state.document, typing.atom) else {
             return nil
         }
-        let parsed = Chemistry.parseTyped(typing.text)
+        let tip = tipText(typing)
+        var parsed = Chemistry.parseTyped(tip)
             ?? (typing.segments.isEmpty ? nil : ParsedLabel(label: nil, freeValence: 4))
-        guard let parsed else { return nil }
+        guard var parsedValue = parsed else { return nil }
 
-        if let core = EditorSkeletons.core(for: typing.text) {
-            return skeletonPreview(
-                atom: typing.atom,
-                atomPoint: atomPoint,
-                core: core,
-                typing: typing,
-                state,
-                zoom
-            )
+        let head = headOf(typing)
+
+        if let core = EditorSkeletons.core(for: tip) {
+            let form = typing.form ?? EditorSkeletons.defaultForm(for: tip)
+            if form == .text, let label = EditorSkeletons.textForm(for: tip) {
+                parsedValue = ParsedLabel(label: label, freeValence: 1)
+                parsed = parsedValue
+            } else {
+                return skeletonPreview(
+                    atom: typing.atom,
+                    atomPoint: atomPoint,
+                    core: core,
+                    typedText: tip,
+                    typing: typing,
+                    head: head,
+                    state,
+                    zoom
+                )
+            }
         }
 
         let sum = EditorDocument.orderSum(state.document, typing.atom)
-        let fits = parsed.freeValence >= sum
+        let fits = parsedValue.freeValence >= sum
 
         if typing.segments.isEmpty {
             let neighborAtoms = EditorDocument.neighbors(state.document, typing.atom)
                 .compactMap { EditorDocument.atom(state.document, $0) }
             let dx = neighborAtoms.reduce(0.0) { $0 + ($1.localPosition.x - atom.localPosition.x) }
             let layout = Chemistry.groups(
-                tokens: parsed.label ?? ["C"],
+                tokens: parsedValue.label ?? ["C"],
                 orderSum: sum,
                 neighborDX: dx,
                 hasNeighbor: !neighborAtoms.isEmpty
             )
-            return .replace(atom: typing.atom, label: parsed.label, layout: layout, bad: !fits)
+            return .replace(atom: typing.atom, label: parsedValue.label, layout: layout, bad: !fits)
         }
 
         let room = roomPreview(atom: typing.atom, atomPoint: atomPoint, first: typing.segments.first, state: state)
-        let chain = chainFrom(atom: typing.atom, segments: typing.segments, room: room, state)
-        guard let tip = chain.points.last else { return nil }
+        var chain = chainFrom(atom: typing.atom, segments: typing.segments, room: room, state)
+        labelChain(&chain.points, typing: typing, tip: parsedValue.label)
         let previous = chain.points.count > 1 ? chain.points[chain.points.count - 2].point : atomPoint
+        let tipPoint = chain.points.last?.point ?? atomPoint
         let layout = Chemistry.groups(
-            tokens: parsed.label,
-            orderSum: tip.order.rawValue,
-            neighborDX: previous.x - tip.point.x,
+            tokens: parsedValue.label,
+            orderSum: chain.points.last?.order.rawValue ?? 0,
+            neighborDX: previous.x - tipPoint.x,
             hasNeighbor: true
+        )
+        let rootPoints = chain.points.filter { $0.parent == -1 }
+        let headLayout = startHead(
+            head: head,
+            atomTokens: atom.tokens,
+            rootPoints: rootPoints,
+            typing: typing,
+            state: state
+        )
+        let caret = runCaret(
+            typing: typing,
+            points: chain.points,
+            atomPoint: atomPoint,
+            startLabeled: atom.tokens != nil || head != nil
         )
         return .sprout(
             atom: typing.atom,
             points: chain.points,
             alternatives: chain.alternatives,
-            label: parsed.label,
+            label: parsedValue.label,
             labelLayout: layout,
-            room: room
+            room: room,
+            head: headLayout,
+            caret: caret
         )
+    }
+
+    static func headOf(_ typing: TypingState) -> TypingHead? {
+        guard !typing.segments.isEmpty, !typing.text.isEmpty else { return nil }
+        let parsed = Chemistry.parseTyped(typing.text)
+        return TypingHead(tokens: parsed?.label, layout: nil)
+    }
+
+    /// The start atom's label while a run has bonds: the typed text if there is
+    /// one, otherwise the atom's existing label, with pending root bonds counted
+    /// so an over-full start atom turns red as it does in the prototype.
+    static func startHead(
+        head: TypingHead?,
+        atomTokens: [String]?,
+        rootPoints: [PreviewPoint],
+        typing: TypingState,
+        state: EditorState
+    ) -> TypingHead? {
+        guard head != nil || (atomTokens != nil && !rootPoints.isEmpty) else { return nil }
+        let startingAtom = typing.atom
+        let tokens = head?.tokens ?? atomTokens
+        let orderSum = EditorDocument.orderSum(state.document, startingAtom)
+            + rootPoints.reduce(0) { $0 + $1.order.rawValue }
+        guard let atom = EditorDocument.atom(state.document, startingAtom) else { return nil }
+        let neighbors = EditorDocument.neighbors(state.document, startingAtom)
+            .compactMap { EditorDocument.atom(state.document, $0) }
+        let dx = neighbors.reduce(0.0) { $0 + ($1.localPosition.x - atom.localPosition.x) }
+            + rootPoints.reduce(0.0) { $0 + ($1.point.x - (atom.localPosition.x + (state.document.molecule(containing: startingAtom)?.origin.x ?? 0))) }
+        let layout = Chemistry.groups(
+            tokens: tokens ?? ["C"],
+            orderSum: orderSum,
+            neighborDX: dx,
+            hasNeighbor: !neighbors.isEmpty || !rootPoints.isEmpty
+        )
+        return TypingHead(tokens: tokens, layout: layout)
+    }
+
+    /// Labels every preview atom from its segment text. The tip label is
+    /// replaced by `tip`; an intermediate atom whose text has no parsed label
+    /// echoes its tokens so a lone "c" still shows as C.
+    static func labelChain(_ points: inout [PreviewPoint], typing: TypingState, tip: [String]?) {
+        let current = typing.caretIndex
+        for index in points.indices {
+            let text = typing.segments[index].text
+            points[index].tokens = Chemistry.parseTyped(text)?.label
+            if index == points.count - 1 {
+                points[index].tokens = tip
+            }
+            if index == current,
+               points[index].tokens == nil,
+               !currentText(typing).isEmpty {
+                points[index].echo = Chemistry.tokenize(currentText(typing))
+            }
+        }
+        for index in points.indices {
+            let shown = points[index].tokens ?? points[index].echo
+            guard let shown else { continue }
+            let children = points.indices.filter { points[$0].parent == index }
+            let orderSum = points[index].order.rawValue
+                + children.reduce(0) { $0 + points[$1].order.rawValue }
+            let parentPoint = points[index].parent >= 0
+                ? points[points[index].parent].point
+                : nil
+            let dx = (parentPoint.map { $0.x - points[index].point.x } ?? 0)
+                + children.reduce(0.0) { $0 + points[$1].point.x - points[index].point.x }
+            points[index].layout = Chemistry.groups(
+                tokens: shown,
+                orderSum: orderSum,
+                neighborDX: dx,
+                hasNeighbor: true
+            )
+        }
+    }
+
+    static func runCaret(
+        typing: TypingState,
+        points: [PreviewPoint],
+        atomPoint: Point2D,
+        startLabeled: Bool
+    ) -> RunCaret? {
+        guard !points.isEmpty else { return nil }
+        let index = typing.caretIndex
+        let point = index < 0
+            ? atomPoint
+            : (points.indices.contains(index) ? points[index].point : nil)
+        guard let point else { return nil }
+        let labeled = index < 0
+            ? startLabeled
+            : points.indices.contains(index) && points[index].layout != nil
+        let radius = labeled ? 9.0 : (index < 0 ? 7.0 : 5.0)
+        return RunCaret(point: point, radius: radius)
     }
 
     /// Each typed bond symbol is one segment. The first segment uses the open
@@ -134,14 +294,19 @@ extension Editor {
         }
         let length = EditorDocument.bondLength
         var points: [PreviewPoint] = []
-        var current = atomPoint
-        var previousAngle: Double?
         var alternatives: [Point2D] = []
 
         for (index, segment) in segments.enumerated() {
+            let parent = segment.from
+            let parentPoint = parent < 0 ? atomPoint : points[parent].point
+            let parentAngle = parent < 0 ? 0 : points[parent].angle
+            let siblings = points.indices
+                .filter { points[$0].parent == parent }
+                .map { points[$0].angle }
+
             let options: [Double]
             let defaultValue: Int
-            if index == 0 {
+            if parent < 0 {
                 var candidates = EditorGeometry.sproutCandidates(state.document, atom)
                 if candidates.isEmpty {
                     candidates = [EditorGeometry.SproutCandidate(
@@ -149,50 +314,70 @@ extension Editor {
                         angle: 0
                     )]
                 }
-                var sortedOptions = candidates.map { EditorGeometry.normalizedAngle($0.angle) }
-                if let room {
-                    let target = EditorGeometry.normalizedAngle(room.newAngle)
-                    if !sortedOptions.contains(where: { abs($0 - target) < 1e-9 }) {
-                        sortedOptions.append(target)
-                    }
-                    sortedOptions.sort()
+                var open = candidates.filter { candidate in
+                    siblings.allSatisfy { EditorGeometry.angleDifference($0, candidate.angle) >= EditorGeometry.radians(50) }
+                }
+                if open.isEmpty { open = candidates }
+                var sortedOptions = open.map { EditorGeometry.normalizedAngle($0.angle) }
+                let target = index == 0 ? room.map { EditorGeometry.normalizedAngle($0.newAngle) } : nil
+                if let target, !sortedOptions.contains(where: { abs($0 - target) < 1e-9 }) {
+                    sortedOptions.append(target)
+                }
+                sortedOptions.sort()
+                options = sortedOptions
+                if let target {
                     defaultValue = sortedOptions.firstIndex(where: { abs($0 - target) < 1e-9 }) ?? 0
                 } else {
-                    sortedOptions.sort()
-                    let firstAngle = EditorGeometry.normalizedAngle(candidates[0].angle)
+                    let firstAngle = EditorGeometry.normalizedAngle(open[0].angle)
                     defaultValue = sortedOptions.firstIndex(where: { abs($0 - firstAngle) < 1e-9 }) ?? 0
                 }
-                options = sortedOptions
             } else {
-                let base = previousAngle ?? 0
-                options = [
-                    base - EditorGeometry.radians(60),
-                    base,
-                    base + EditorGeometry.radians(60)
+                var turnOptions = [
+                    parentAngle - EditorGeometry.radians(60),
+                    parentAngle,
+                    parentAngle + EditorGeometry.radians(60)
                 ]
-                func room(_ angle: Double) -> Double {
-                    let candidate = EditorGeometry.point(current, angle: angle, length: length)
+                func roomAt(_ angle: Double) -> Double {
+                    let candidate = EditorGeometry.point(parentPoint, angle: angle, length: length)
                     let existing = EditorDocument.allAtoms(state.document).map { $0.point }
-                    let earlier = points.dropLast().map(\.point)
+                    let earlier = points.indices
+                        .filter { $0 != parent }
+                        .map { points[$0].point }
                     return (existing + earlier).map { $0.distance(to: candidate) }.min() ?? 999
                 }
-                if segment.order == .triple || segments[index - 1].order == .triple {
+                if !siblings.isEmpty {
+                    let open = turnOptions.filter { option in
+                        siblings.allSatisfy { EditorGeometry.angleDifference($0, option) >= EditorGeometry.radians(50) }
+                    }
+                    if !open.isEmpty { turnOptions = open }
+                    var best = 0
+                    for (optionIndex, option) in turnOptions.enumerated()
+                    where roomAt(option) > roomAt(turnOptions[best]) + 1e-6 {
+                        best = optionIndex
+                    }
+                    defaultValue = best
+                } else if segment.order == .triple || segments[parent].order == .triple {
                     defaultValue = 1
                 } else {
-                    defaultValue = room(options[0]) >= room(options[2]) ? 0 : 2
+                    defaultValue = roomAt(turnOptions[0]) >= roomAt(turnOptions[2]) ? 0 : 2
                 }
+                options = turnOptions
             }
 
             let count = options.count
-            let flip = sin(options[defaultValue]) > 1e-6 ? -1 : 1
-            let selected = ((defaultValue + segment.turn * flip) % count + count) % count
+            let flip = sin(options[defaultValue]) > 1e-6 ? -1.0 : 1.0
+            let selected = ((defaultValue + segment.turn * Int(flip)) % count + count) % count
             let angle = options[selected]
             alternatives = options.enumerated()
                 .filter { $0.offset != selected }
-                .map { EditorGeometry.point(current, angle: $0.element, length: length) }
-            current = EditorGeometry.point(current, angle: angle, length: length)
-            points.append(PreviewPoint(point: current, order: segment.order, stereo: segment.stereo))
-            previousAngle = angle
+                .map { EditorGeometry.point(parentPoint, angle: $0.element, length: length) }
+            let point = EditorGeometry.point(parentPoint, angle: angle, length: length)
+            points.append(PreviewPoint(
+                point: point,
+                order: segment.order,
+                parent: parent,
+                angle: angle
+            ))
         }
         return ChainResult(points: points, alternatives: alternatives)
     }
@@ -295,7 +480,9 @@ extension Editor {
         atom: AtomID,
         atomPoint: Point2D,
         core: CoreSkeleton,
+        typedText: String,
         typing: TypingState,
+        head: TypingHead?,
         _ state: EditorState,
         _ zoom: Double
     ) -> TypedPreview? {
@@ -340,6 +527,32 @@ extension Editor {
                 y: at.y + dx * s + dy * c
             )
         }
+        // The chain before the last atom keeps its labels; the last atom becomes
+        // the skeleton's attachment atom.
+        for pointIndex in points.indices {
+            let text = typing.segments[pointIndex].text
+            points[pointIndex].tokens = Chemistry.parseTyped(text)?.label
+            if pointIndex == points.count - 1 { points[pointIndex].tokens = nil }
+        }
+        labelChain(&points, typing: typing, tip: nil)
+        if points.indices.contains(points.count - 1) {
+            points[points.count - 1].tokens = nil
+            points[points.count - 1].layout = nil
+        }
+        let rootPoints = points.filter { $0.parent == -1 }
+        let headLayout = startHead(
+            head: head,
+            atomTokens: EditorDocument.atom(state.document, atom)?.tokens,
+            rootPoints: rootPoints,
+            typing: typing,
+            state: state
+        )
+        let caret = runCaret(
+            typing: typing,
+            points: points,
+            atomPoint: atomPoint,
+            startLabeled: EditorDocument.atom(state.document, atom)?.tokens != nil || head != nil
+        )
         return .skeleton(
             atom: atom,
             core: core,
@@ -347,52 +560,121 @@ extension Editor {
             wherePoints: wherePoints,
             points: points,
             alternatives: alternatives,
-            attachmentCount: count
+            attachmentCount: count,
+            head: headLayout,
+            caret: caret,
+            position: core.locant(for: pick.atom)
         )
     }
 
-    static func commitTyping(_ state: inout EditorState, _ zoom: Double) {
-        guard case .typing = state.mode else { return }
+    /// Tab steps to the next way the word can come out, skipping forms that
+    /// look the same.
+    static func cycleForm(
+        _ typing: inout TypingState,
+        direction: Int,
+        _ state: EditorState,
+        _ zoom: Double
+    ) {
+        let word = currentText(typing)
+        guard let core = EditorSkeletons.core(for: word) else { return }
+        let attachmentCount = core.attachments.count
+        let textForm = EditorSkeletons.textForm(for: word)
+        let structs = (0..<attachmentCount).map { (form: SkeletonForm.structure, attachment: $0) }
+        let list: [(form: SkeletonForm, attachment: Int)]
+        if textForm == nil {
+            list = structs
+        } else if word == "ph" {
+            list = [(.text, 0)] + structs
+        } else {
+            list = structs + [(.text, 0)]
+        }
+        guard !list.isEmpty else { return }
+        let currentForm = typing.form ?? EditorSkeletons.defaultForm(for: word)
+        let currentAttachment = attachmentCount == 0 ? 0 : ((typing.attachment % attachmentCount) + attachmentCount) % attachmentCount
+        let initial = max(0, list.firstIndex {
+            $0.form == currentForm && (currentForm == .text || $0.attachment == currentAttachment)
+        } ?? 0)
+
+        func signature(_ form: SkeletonForm, _ attachment: Int) -> String {
+            var copy = typing
+            copy.form = form
+            copy.attachment = attachment
+            var temp = state
+            temp.mode = .typing(copy)
+            guard let preview = typedPreview(temp, zoom),
+                  case .skeleton(_, let core, _, let wherePoints, _, _, _, _, _, _) = preview else {
+                return "text"
+            }
+            return core.atoms.map { coreAtom -> String in
+                let point = wherePoints[coreAtom.id] ?? .zero
+                let tokens = coreAtom.tokens?.joined() ?? ""
+                return "\(Int(point.x.rounded())),\(Int(point.y.rounded()))\(tokens)"
+            }.sorted().joined(separator: ";")
+        }
+
+        let startSignature = signature(list[initial].form, list[initial].attachment)
+        for step in 1..<list.count {
+            let candidate = list[(((initial + direction * step) % list.count) + list.count) % list.count]
+            if signature(candidate.form, candidate.attachment) != startSignature {
+                typing.form = candidate.form
+                typing.attachment = candidate.attachment
+                return
+            }
+        }
+        typing.form = list[initial].form
+        typing.attachment = list[initial].attachment
+    }
+
+    /// Commits the whole run as one undo step and returns each made atom by its
+    /// segment index, plus -1 for the start atom.
+    @discardableResult
+    static func commitTyping(_ state: inout EditorState, _ zoom: Double) -> [Int: AtomID] {
+        guard case .typing(let typing) = state.mode else { return [:] }
         let preview = typedPreview(state, zoom)
         state.mode = .idle
-        guard let preview else { return }
+        guard let preview else { return [:] }
+        var made: [Int: AtomID] = [-1: typing.atom]
 
         switch preview {
-        case .sprout(let atom, let points, _, let label, _, let room):
+        case .sprout(let atom, let points, _, _, _, let room, let head, _):
             pushUndo(&state)
             if let room { state.document = room.document }
+            if let head { setTokens(atom, head.tokens, &state) }
             var from = atom
             for (index, point) in points.enumerated() {
-                let moleculeID = EditorDocument.moleculeID(state.document, containing: from)
+                let source = point.parent < 0 ? atom : (made[point.parent] ?? from)
+                let moleculeID = EditorDocument.moleculeID(state.document, containing: source)
                 let next = EditorDocument.addAtom(&state.document, at: point.point, into: moleculeID)
                 EditorDocument.addBond(
                     &state.document,
-                    from: from,
+                    from: source,
                     to: next,
                     order: point.order,
                     stereo: point.stereo
                 )
                 from = next
-                if index == points.count - 1 {
-                    setTokens(next, label, &state)
-                }
+                made[index] = next
+                if let tokens = point.tokens { setTokens(next, tokens, &state) }
             }
-            state.hotAtom = nil
 
-        case .skeleton(let atom, let core, let pick, let wherePoints, let points, _, _):
+        case .skeleton(let atom, let core, let pick, let wherePoints, let points, _, _, let head, _, _):
             pushUndo(&state)
+            if let head { setTokens(atom, head.tokens, &state) }
             var from = atom
-            for point in points {
-                let moleculeID = EditorDocument.moleculeID(state.document, containing: from)
+            for (index, point) in points.enumerated() {
+                let source = point.parent < 0 ? atom : (made[point.parent] ?? from)
+                let moleculeID = EditorDocument.moleculeID(state.document, containing: source)
                 let next = EditorDocument.addAtom(&state.document, at: point.point, into: moleculeID)
                 EditorDocument.addBond(
                     &state.document,
-                    from: from,
+                    from: source,
                     to: next,
                     order: point.order,
                     stereo: point.stereo
                 )
                 from = next
+                made[index] = next
+                if let tokens = point.tokens { setTokens(next, tokens, &state) }
             }
             var idMap: [Int: AtomID] = [pick: from]
             for coreAtom in core.atoms {
@@ -414,13 +696,13 @@ extension Editor {
                     EditorDocument.addBond(&state.document, from: first, to: second, order: bond.order)
                 }
             }
-            state.hotAtom = nil
 
         case .replace(let atom, let label, _, _):
-            guard EditorDocument.atom(state.document, atom)?.tokens != label else { return }
+            guard EditorDocument.atom(state.document, atom)?.tokens != label else { return made }
             pushUndo(&state)
             setTokens(atom, label, &state)
         }
+        return made
     }
 
     // MARK: - Hints
@@ -440,26 +722,27 @@ extension Editor {
         }
         if case .typing = state.mode {
             switch typed {
-            case .skeleton(_, _, _, _, _, _, let count):
+            case .skeleton(_, _, _, _, _, _, let count, _, _, _):
                 return "Attach the skeleton. Tab changes the attachment atom (\(count) sites). Return commits"
             case .sprout:
-                return "Space grows. ← → turns. Return commits, Esc cancels"
+                return "Space grows. Arrows move the ring. , . turn it. Return commits, Esc returns to the start"
             default:
                 return "Type replaces the atom. Return commits, Esc cancels"
             }
         }
-        if case .pen(let pen) = state.mode {
-            return pen.phase == .latch
-                ? "Move to trace, click or Return to commit. Esc cancels"
-                : "Release to commit. Drag back to remove"
+        if case .pen = state.mode {
+            return "Release to commit. Drag back to remove"
         }
 
         let placementName = state.placement.name
+        if state.caret != nil {
+            return "Type at the caret (␣cooh, n␣, ␣=o␣ome). Arrows move it, click an atom to move it, Esc removes it"
+        }
         switch state.hover {
         case .atom:
-            return "Type to replace. Space grows a bond (n, ␣ome, ␣␣oh, =o, ␣#n). Delete removes"
+            return "Click to place the caret. Drag to pull a chain"
         case .bond:
-            return "Click cycles single, double, triple. Drag or ← → adjusts the angle, Shift+← → the length (⌥ keeps the far side's direction)"
+            return "Click cycles single, double, triple. Drag or , . adjusts the angle, Shift+, . the length (⌥ keeps the far side's direction)"
         case .ring:
             return "Click to add or remove alternating double bonds"
         case .stamp(_, let how):

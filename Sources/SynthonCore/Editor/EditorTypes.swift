@@ -35,6 +35,8 @@ public enum EditorKey: Hashable, Sendable {
     case arrowRight
     case arrowUp
     case arrowDown
+    case comma
+    case period
 }
 
 public enum EditorEvent: Hashable, Sendable {
@@ -151,10 +153,6 @@ public struct PressState: Sendable {
     }
 }
 
-public enum PenPhase: Hashable, Sendable {
-    case drag, latch
-}
-
 public struct PenStep: Hashable, Sendable {
     public var atom: AtomID?
     public var bond: BondID?
@@ -165,8 +163,9 @@ public struct PenStep: Hashable, Sendable {
     }
 }
 
+/// A drag in progress. There is no click-move-click state: a press that never
+/// moves becomes a caret on release.
 public struct PenState: Sendable {
-    public var phase: PenPhase
     public var nodes: [AtomID]
     public var steps: [PenStep]
     public var created: Set<AtomID>
@@ -175,7 +174,6 @@ public struct PenState: Sendable {
     public var snapshot: Document
 
     public init(
-        phase: PenPhase,
         nodes: [AtomID],
         steps: [PenStep] = [],
         created: Set<AtomID> = [],
@@ -183,7 +181,6 @@ public struct PenState: Sendable {
         moved: Double = 0,
         snapshot: Document
     ) {
-        self.phase = phase
         self.nodes = nodes
         self.steps = steps
         self.created = created
@@ -197,35 +194,76 @@ public struct PenState: Sendable {
     }
 }
 
+/// One new bond in a typed run. `from` is the index of the segment the bond
+/// grows from, or -1 for the run's start atom.
 public struct TypingSegment: Hashable, Sendable {
     public var order: BondOrder
     public var turn: Int
-    public var stereo: BondStereo
+    public var text: String
+    public var from: Int
 
-    public init(order: BondOrder, turn: Int = 0, stereo: BondStereo = .none) {
+    public init(order: BondOrder, turn: Int = 0, text: String = "", from: Int = -1) {
         self.order = order
         self.turn = turn
-        self.stereo = stereo
+        self.text = text
+        self.from = from
     }
 }
 
+public enum SkeletonForm: String, Hashable, Sendable {
+    case text
+    case structure
+}
+
+/// A snapshot for stepping back one key inside a run.
+public struct TypingSnapshot: Hashable, Sendable {
+    public var text: String
+    public var segments: [TypingSegment]
+    public var cur: Int?
+    public var form: SkeletonForm?
+    public var attachment: Int
+
+    public init(text: String, segments: [TypingSegment], cur: Int?, form: SkeletonForm?, attachment: Int) {
+        self.text = text
+        self.segments = segments
+        self.cur = cur
+        self.form = form
+        self.attachment = attachment
+    }
+}
+
+/// The typed run is a tree. `atom` starts it, `text` is that atom's new label,
+/// each segment is one new bond whose far atom carries `text`, `cur` is the
+/// caret inside the run (-1 is the start atom), and `history` holds snapshots.
 public struct TypingState: Sendable {
     public var atom: AtomID
     public var text: String
     public var segments: [TypingSegment]
+    public var cur: Int?
+    public var history: [TypingSnapshot]
+    public var form: SkeletonForm?
     public var attachment: Int
 
     public init(
         atom: AtomID,
         text: String = "",
         segments: [TypingSegment] = [],
+        cur: Int? = nil,
+        history: [TypingSnapshot] = [],
+        form: SkeletonForm? = nil,
         attachment: Int = 0
     ) {
         self.atom = atom
         self.text = text
         self.segments = segments
+        self.cur = cur
+        self.history = history
+        self.form = form
         self.attachment = attachment
     }
+
+    /// The segment the caret is on, or nil for the start atom.
+    public var caretIndex: Int { cur ?? segments.count - 1 }
 }
 
 public struct NamingState: Sendable {
@@ -331,7 +369,10 @@ public struct EditorState: Sendable {
     public var placement: Placement
     public var pointer: Point2D
     public var hover: EditorHit
-    public var hotAtom: AtomID?
+    /// The document caret: at most one atom id.
+    public var caret: AtomID?
+    /// Whether Shift is held, which reveals the reaction-arrow handle.
+    public var shiftHeld: Bool
     public var mode: EditorMode
     public var nudge: NudgeState?
     public var note: String
@@ -343,7 +384,8 @@ public struct EditorState: Sendable {
         placement: Placement = .bond(.single),
         pointer: Point2D = Point2D(x: -999, y: -999),
         hover: EditorHit = .none,
-        hotAtom: AtomID? = nil,
+        caret: AtomID? = nil,
+        shiftHeld: Bool = false,
         mode: EditorMode = .idle,
         nudge: NudgeState? = nil,
         note: String = ""
@@ -354,7 +396,8 @@ public struct EditorState: Sendable {
         self.placement = placement
         self.pointer = pointer
         self.hover = hover
-        self.hotAtom = hotAtom
+        self.caret = caret
+        self.shiftHeld = shiftHeld
         self.mode = mode
         self.nudge = nudge
         self.note = note
@@ -401,15 +444,30 @@ public struct CoreSkeleton: Hashable, Sendable {
     public var atoms: [CoreAtom]
     public var bonds: [CoreBond]
     public var attachments: [CoreAttachment]
+    /// Locant number by core atom id, where the skeleton has a locant table.
+    public var locants: [Int: Int]
+    public var name: String?
 
-    public init(atoms: [CoreAtom], bonds: [CoreBond], attachments: [CoreAttachment]) {
+    public init(
+        atoms: [CoreAtom],
+        bonds: [CoreBond],
+        attachments: [CoreAttachment],
+        locants: [Int: Int] = [:],
+        name: String? = nil
+    ) {
         self.atoms = atoms
         self.bonds = bonds
         self.attachments = attachments
+        self.locants = locants
+        self.name = name
     }
 
     public func atom(_ id: Int) -> CoreAtom? {
         atoms.first { $0.id == id }
+    }
+
+    public func locant(for atom: Int) -> Int? {
+        locants[atom]
     }
 }
 
@@ -419,11 +477,98 @@ public struct PreviewPoint: Hashable, Sendable {
     public var point: Point2D
     public var order: BondOrder
     public var stereo: BondStereo
+    /// Index of the segment this bond grows from, or -1 for the run's start atom.
+    public var parent: Int
+    /// The direction of the bond that reaches this atom.
+    public var angle: Double
+    /// The label this atom commits with.
+    public var tokens: [String]?
+    /// Tokens drawn while the caret is on an atom whose text has no label yet.
+    public var echo: [String]?
+    /// Ready-to-draw label groups for this preview atom.
+    public var layout: LabelLayout?
 
-    public init(point: Point2D, order: BondOrder, stereo: BondStereo = .none) {
+    public init(
+        point: Point2D,
+        order: BondOrder,
+        stereo: BondStereo = .none,
+        parent: Int = -1,
+        angle: Double = 0,
+        tokens: [String]? = nil,
+        echo: [String]? = nil,
+        layout: LabelLayout? = nil
+    ) {
         self.point = point
         self.order = order
         self.stereo = stereo
+        self.parent = parent
+        self.angle = angle
+        self.tokens = tokens
+        self.echo = echo
+        self.layout = layout
+    }
+}
+
+/// The start atom's label while a run has both bonds and typed text.
+public struct TypingHead: Hashable, Sendable {
+    public var tokens: [String]?
+    public var layout: LabelLayout?
+
+    public init(tokens: [String]?, layout: LabelLayout?) {
+        self.tokens = tokens
+        self.layout = layout
+    }
+}
+
+/// The run's own caret, drawn by the typed preview.
+public struct RunCaret: Hashable, Sendable {
+    public var point: Point2D
+    public var radius: Double
+
+    public init(point: Point2D, radius: Double) {
+        self.point = point
+        self.radius = radius
+    }
+}
+
+/// The dot on a run's start atom.
+public struct StartDot: Hashable, Sendable {
+    public var atom: AtomID
+    public var labeled: Bool
+
+    public init(atom: AtomID, labeled: Bool) {
+        self.atom = atom
+        self.labeled = labeled
+    }
+}
+
+/// Every mark drawn over the document. Drawing and the tests read this one
+/// value so a missing or doubled mark fails a check.
+public struct EditorOverlay: Sendable {
+    public var caret: AtomID?
+    public var startDot: StartDot?
+    public var runCaret: RunCaret?
+    public var railCandidates: [Point2D]
+    public var railGuide: Point2D?
+    public var railTip: Point2D?
+    public var railCarbonCount: Int?
+
+    public init(
+        caret: AtomID? = nil,
+        startDot: StartDot? = nil,
+        runCaret: RunCaret? = nil,
+        railCandidates: [Point2D] = [],
+        railGuide: Point2D? = nil,
+        railTip: Point2D? = nil,
+        railCarbonCount: Int? = nil
+    ) {
+        self.caret = caret
+        self.startDot = startDot
+        self.runCaret = runCaret
+        self.railCandidates = railCandidates
+        self.railGuide = railGuide
+        self.railTip = railTip
+        self.railCarbonCount = railCarbonCount
     }
 }
 
@@ -449,7 +594,9 @@ public enum TypedPreview: Sendable {
         alternatives: [Point2D],
         label: [String]?,
         labelLayout: LabelLayout?,
-        room: RoomPreview?
+        room: RoomPreview?,
+        head: TypingHead?,
+        caret: RunCaret?
     )
     case skeleton(
         atom: AtomID,
@@ -458,7 +605,10 @@ public enum TypedPreview: Sendable {
         wherePoints: [Int: Point2D],
         points: [PreviewPoint],
         alternatives: [Point2D],
-        attachmentCount: Int
+        attachmentCount: Int,
+        head: TypingHead?,
+        caret: RunCaret?,
+        position: Int?
     )
 }
 
@@ -565,6 +715,10 @@ public struct EditorPreview: Sendable {
     public var room: RoomPreview?
     public var naming: NamingPreview?
     public var tune: TunePreview?
+    /// The document caret ring, drawn only when no run has a start dot.
+    public var documentCaret: AtomID?
+    /// The dot on a run's start atom.
+    public var startDot: StartDot?
     public var hint: String
 
     public init(
@@ -575,6 +729,8 @@ public struct EditorPreview: Sendable {
         room: RoomPreview? = nil,
         naming: NamingPreview? = nil,
         tune: TunePreview? = nil,
+        documentCaret: AtomID? = nil,
+        startDot: StartDot? = nil,
         hint: String = ""
     ) {
         self.hover = hover
@@ -584,6 +740,8 @@ public struct EditorPreview: Sendable {
         self.room = room
         self.naming = naming
         self.tune = tune
+        self.documentCaret = documentCaret
+        self.startDot = startDot
         self.hint = hint
     }
 }

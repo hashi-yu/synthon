@@ -6,12 +6,38 @@ enum EditorSkeletons {
         "benzene", "pyridine", "pyrrole", "furan", "thiophene", "imidazole",
         "naphthalene", "indole", "quinoline"
     ]
-    static let aliases = ["py": "pyridine", "naph": "naphthalene"]
+    static let aliases = ["py": "pyridine", "naph": "naphthalene", "ph": "benzene"]
+
+    /// Locant number by core atom index, from the prototype's `POS` table.
+    static let positions: [String: [Int: Int]] = [
+        "indole": [0: 4, 3: 7, 4: 6, 5: 5, 6: 1, 7: 2, 8: 3],
+        "pyridine": [2: 2, 4: 2, 1: 3, 5: 3, 0: 4],
+        "quinoline": [0: 5, 3: 8, 4: 7, 5: 6, 7: 2, 8: 3, 9: 4],
+        "naphthalene": [6: 1, 7: 2, 8: 3, 9: 4, 0: 5, 5: 6, 4: 7, 3: 8],
+        "pyrrole": [0: 1, 1: 2, 2: 3, 3: 4, 4: 5],
+        "furan": [1: 2, 2: 3, 3: 4, 4: 5],
+        "thiophene": [1: 2, 2: 3, 3: 4, 4: 5],
+        "imidazole": [0: 1, 1: 2, 3: 4, 4: 5]
+    ]
+
+    static let textForms: [String: [String]] = [
+        "ph": ["Ph"], "benzene": ["Ph"],
+        "py": ["Py"], "pyridine": ["Py"],
+        "naph": ["Naph"], "naphthalene": ["Naph"]
+    ]
+
+    static func textForm(for text: String) -> [String]? {
+        textForms[text]
+    }
+
+    static func defaultForm(for text: String) -> SkeletonForm {
+        textForm(for: text) != nil && text == "ph" ? .text : .structure
+    }
 
     static func core(for text: String) -> CoreSkeleton? {
         let name = aliases[text] ?? text
         guard names.contains(name) else { return nil }
-        var builder = CoreBuilder()
+        var builder = CoreBuilder(locants: positions[name] ?? [:])
         switch name {
         case "benzene":
             _ = builder.ring(6, aromatic: true)
@@ -51,18 +77,25 @@ enum EditorSkeletons {
         default:
             return nil
         }
-        return builder.finish()
+        return builder.finish(name: name)
     }
 
     static func knownPrefix(_ text: String) -> Bool {
-        names.contains { $0.hasPrefix(text) } || aliases.keys.contains { $0.hasPrefix(text) }
+        names.contains { $0.hasPrefix(text) }
+            || aliases.keys.contains { $0.hasPrefix(text) }
+            || "ph".hasPrefix(text)
     }
 }
 
 private struct CoreBuilder {
     var atoms: [CoreAtom] = []
     var bonds: [CoreBond] = []
+    var locants: [Int: Int]
     var nextID = 1
+
+    init(locants: [Int: Int] = [:]) {
+        self.locants = locants
+    }
 
     mutating func add(_ point: Point2D, tokens: [String]? = nil) -> Int {
         let id = nextID
@@ -203,15 +236,23 @@ private struct CoreBuilder {
         return ring
     }
 
-    func finish() -> CoreSkeleton {
+    func finish(name: String) -> CoreSkeleton {
         guard !atoms.isEmpty else {
-            return CoreSkeleton(atoms: [], bonds: [], attachments: [])
+            return CoreSkeleton(atoms: [], bonds: [], attachments: [], name: name)
         }
         let center = Point2D.centroid(of: atoms.map(\.point))
         var centered = atoms.map { atom -> CoreAtom in
             var copy = atom
             copy.point = atom.point - center
             return copy
+        }
+        // Stable sort by id keeps the prototype's insertion order, which is
+        // the order its `POS` locant tables index.
+        centered.sort { $0.id < $1.id }
+        let orderedIDs = centered.map(\.id)
+        var locantByID: [Int: Int] = [:]
+        for (index, id) in orderedIDs.enumerated() {
+            if let locant = locants[index] { locantByID[id] = locant }
         }
 
         var attachments: [CoreAttachment] = []
@@ -234,8 +275,16 @@ private struct CoreBuilder {
             }
             attachments.append(CoreAttachment(atom: atom.id, outward: atan2(-vy, -vx)))
         }
-        // Keep a stable attachment order even if centring changed nothing.
-        centered.sort { $0.id < $1.id }
-        return CoreSkeleton(atoms: centered, bonds: bonds, attachments: attachments)
+        // The prototype's `attList` orders by locant, unknown last.
+        attachments.sort {
+            (locantByID[$0.atom] ?? 99) < (locantByID[$1.atom] ?? 99)
+        }
+        return CoreSkeleton(
+            atoms: centered,
+            bonds: bonds,
+            attachments: attachments,
+            locants: locantByID,
+            name: name
+        )
     }
 }
