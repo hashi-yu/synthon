@@ -93,11 +93,12 @@ await click(chain[3].x,chain[3].y); await keys([' ',' ','Backspace','Enter']); s
 // D enter only
 await click(chain[1].x,chain[1].y); await keys([' ']); await new Promise(r=>setTimeout(r,2600)); s = await raw(); ok('waiting does not commit', s.atoms.length===22 && s.typing!==null, [s.atoms.length,s.typing]);
 await keys(['Enter']); s = await raw(); ok('Enter commits', s.atoms.length===23, s.atoms.length);
-await move(chain[1].x,chain[1].y); await keys([' ','o','m','e']); await click(640,80); s = await raw(); ok('click elsewhere drops unconfirmed typing', !lab(s).includes('OMe:1 OMe:1') && s.typing===null, lab(s));
+await keys(['Escape']); await move(chain[1].x,chain[1].y); await keys([' ','o','m','e']); s = await raw(); const onHover = s.typing;
+await click(640,80); s = await raw(); ok('click elsewhere drops unconfirmed typing', onHover!==null && !lab(s).includes('OMe:1 OMe:1') && s.typing===null, [onHover,lab(s),s.typing]);
 // E erase
 await undo(); const before = (await raw()).atoms.length;
-await move(mid.x,mid.y); await p.mouse.down({button:'right'}); await p.mouse.up({button:'right'}); ok('right-click does not erase', (await raw()).atoms.length===before, null);
-await click(mid.x,mid.y); await keys(['Delete']); s = await raw(); ok('Delete erases the hovered atom', s.atoms.length<before, s.atoms.length); await undo();
+await keys(['Escape']); await move(mid.x,mid.y); await p.mouse.down({button:'right'}); await p.mouse.up({button:'right'}); ok('right-click does not erase', (await raw()).atoms.length===before, null);
+await move(mid.x,mid.y); await keys(['Delete']); s = await raw(); ok('Delete erases the hovered atom', s.atoms.length<before, s.atoms.length); await undo();
 // F mirrored second substituent + arrows
 await clear(); await move(200,200); await keys(['6']); await p.mouse.down(); await p.mouse.up(); s = await raw();
 const top = s.atoms.reduce((a,b)=>a.y<b.y?a:b);
@@ -272,6 +273,41 @@ ok('click focus: Esc removes the focus', s.caret===null, s.caret);
   const tip = s.atoms[s.atoms.length-1];
   await keys(['o','Enter']); s = await raw();
   ok('a drag moves the caret to the pulled tip and typing stays there', s.caret===tip.id && s.atoms.find(a=>a.id===tip.id).label==='O' && s.atoms.find(a=>a.id===tip.id).deg===1, [s.caret,tip.id,s.atoms.find(a=>a.id===tip.id)]); }
+
+{ await clear(); await move(200,200); await keys(['1']); await p.mouse.down(); await move(240,218,8); s = await raw();
+  const first = s.rail;
+  await move(320,230,16); s = await raw(); const longer = s.rail;
+  await p.mouse.up();
+  ok('drag shows the live rail preview and carbon count', first && first.candidates>0 && longer && longer.candidates>0 && longer.created>=3, [first,longer]); }
+
+{ const g0 = await placeBond(); s = await raw(); const g1 = s.atoms[1];
+  await click(g0.x,g0.y); s = await raw();
+  await move(g1.x,g1.y); await p.mouse.down(); await move(g1.x,g1.y-40,8); await p.mouse.up(); s = await raw();
+  const tip = s.atoms[s.atoms.length-1];
+  await move(tip.x+80,tip.y+80); s = await raw();
+  ok('a committed drag leaves one caret on the tip and no rail', s.caret===tip.id && s.rail===null && s.pen===null, [s.caret,tip.id,s.rail,s.pen]); }
+
+{ const g0 = await placeBond(); s = await raw(); const a1 = s.atoms[1];
+  await click(a1.x,a1.y); await keys([' ','Enter']); s = await raw(); const a2 = s.atoms[s.atoms.length-1];
+  await keys([' ','Enter']); s = await raw();
+  await click(g0.x,g0.y); s = await raw(); const n0 = s.atoms.length, nb0 = s.bonds.length;
+  await move((a1.x+a2.x)/2,(a1.y+a2.y)/2); await keys(['Delete']); s = await raw();
+  ok('Delete over a bond erases the bond even with a caret', s.bonds.length===nb0-1 && s.atoms.length===n0 && s.caret===g0.id, [s.bonds.length,nb0,s.atoms.length,n0,s.caret]); }
+
+{ const g0 = await placeBond(); s = await raw();
+  await click(g0.x,g0.y); await keys([' ','o','Enter']); s = await raw(); const o = s.atoms.find(a=>a.label==='O');
+  await click(g0.x,g0.y); await keys(['Delete']); s = await raw();
+  ok('Delete on the caret atom skips a pruned neighbor and lands on a survivor', s.atoms.length===1 && s.atoms[0].id===o.id && s.caret===o.id, [s.atoms.length,s.caret,o.id]); }
+
+{ const g0 = await placeBond(); s = await raw();
+  await click(g0.x,g0.y); await keys([' ','Enter']); s = await raw(); const tip = s.caret;
+  await undo(); s = await raw(); const dropped = s.caret;
+  await click(440,230); s = await raw();
+  ok('undo drops the caret when its atom is gone', tip!=null && dropped===null && s.caret===null, [tip,dropped,s.caret]); }
+
+{ await clear(); await move(200,200); await keys(['1']); await click(200,200); s = await raw(); const g0 = s.atoms[0];
+  await move(g0.x+1,g0.y); await keys([' ']); s = await raw();
+  ok('a run started from hover shows the start dot', s.caret===null && s.startDot===g0.id && s.grow===0, [s.caret,s.startDot,g0.id,s.grow]); }
 
 await clear(); await move(400,300); await keys(['b','e','n','z','e','n','e','Enter']); s = await raw();
 ok('K: a skeleton placed by Enter gets the focus', s.atoms.length===6 && s.caret!=null && s.caret===s.atoms[0].id, [s.atoms.length,s.caret]);
