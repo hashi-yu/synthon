@@ -249,6 +249,7 @@ final class CanvasNSView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let world = worldPoint(event)
+        editor.shiftHeld = event.modifierFlags.contains(.shift)
         let hit = Editor.hit(editor, at: world, zoom: Double(zoom))
         switch hit {
         case .reactionHandle(let molecule):
