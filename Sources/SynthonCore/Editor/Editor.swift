@@ -296,7 +296,8 @@ public enum Editor {
         state.shiftHeld = modifiers.contains(.shift)
 
         // , and . turn the growing bond or the bond under the pointer.
-        if key == .comma || key == .period {
+        if (key == .comma || key == .period),
+           !modifiers.contains(.command), !modifiers.contains(.control) {
             let sign = key == .period ? 1.0 : -1.0
             let typingActive: Bool
             if case .typing = state.mode { typingActive = true } else { typingActive = false }

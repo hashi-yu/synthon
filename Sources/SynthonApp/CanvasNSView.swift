@@ -136,9 +136,9 @@ final class CanvasNSView: NSView {
 
         cheatLabel.stringValue = """
         Click canvas: place ring   ·   Drag: zigzag chain   ·   Type a name: skeleton
-        Atom: letters replace, Space/=/ # grows, ← → turn, Delete erases
-        Bond click: order   ·   drag / ← →: angle, ⇧← →: length   ·   ring: aromatize   ·   Skeleton: Tab
-        ⌥drag: duplicate molecule   ·   ⌘drag: move molecule   ·   Middle-drag: pan
+        Atom: click puts the caret · letters replace · Space/=/ # grows · arrows move the caret · Delete erases
+        Bond click: order   ·   drag / , .: angle, ⇧, .: length   ·   ring: aromatize   ·   Skeleton: Tab
+        ⌥drag: duplicate molecule   ·   ⌘drag: move molecule   ·   Middle-drag: pan   ·   ⇧ shows the → handle
         ⌘Z / ⇧⌘Z undo / redo   ·   Esc cancels   ·   Return commits typed input
         """
         cheatLabel.font = Theme.font(size: 11.5)
