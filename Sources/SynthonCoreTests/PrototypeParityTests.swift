@@ -127,6 +127,18 @@ final class PrototypeParityChecks {
             run.release(214.72, 191.5)
             try self.report.equal(run.state.document.molecules.flatMap(\.bonds).map(\.order), [.double], "bond order")
         }
+        report.run("Esc on a molecule move that never started re-hits the hover target") {
+            var run = Replay()
+            run.click(200, 200)
+            run.press(200, 210.5, modifiers: [.command])
+            run.held(200, 213.4)
+            try self.report.equal(run.state.hover.kindName, "atom", "hover while held")
+            run.keys([.escape])
+            try self.report.equal(run.state.hover.kindName, "none", "hover after Esc")
+            run.keys([.forwardDelete])
+            run.release(200, 213.4)
+            try self.report.equal(run.state.document.molecules.flatMap(\.atoms).count, 2, "Delete erases nothing")
+        }
         report.run("Shift while typing shows and hides the reaction handle") {
             var run = Replay()
             run.click(200, 200)
@@ -176,9 +188,9 @@ private struct Replay {
 
     mutating func move(_ x: Double, _ y: Double) { send(.pointerMove(point: at(x, y), modifiers: [])) }
 
-    mutating func press(_ x: Double, _ y: Double) {
+    mutating func press(_ x: Double, _ y: Double, modifiers: EditorModifiers = []) {
         move(x, y)
-        send(.pointerDown(point: at(x, y), button: .left, modifiers: []))
+        send(.pointerDown(point: at(x, y), button: .left, modifiers: modifiers))
     }
 
     mutating func held(_ x: Double, _ y: Double) { move(x, y) }
