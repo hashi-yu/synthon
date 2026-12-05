@@ -776,10 +776,10 @@
     return { mode: 'skeleton', atom, core, pick: pick.id, where, pts, alts, count: att.length, pos: pick.pos, at };
   }
   function commitTyping() {
-    if (!typing) return;
+    if (!typing) return null;
     const pv = typedPreview();
     typing = null; preview = null;
-    if (!pv) return;
+    if (!pv) return null;
     if (pv.mode === 'sprout' || pv.mode === 'skeleton') {
       pushUndo();
       if (pv.mode === 'sprout' && pv.room) pv.room.ids.forEach(id => { const p = pv.room.target.get(id); A(id).x = p.x; A(id).y = p.y; });
@@ -799,10 +799,11 @@
         });
         pv.core.bonds.forEach(b => { addBond(map.get(b.a), map.get(b.b)).order = b.order; });
       }
-      return;
+      return { atom: pv.atom.id, made };
     }
-    if (JSON.stringify(pv.label) === JSON.stringify(pv.atom.label)) return;
+    if (JSON.stringify(pv.label) === JSON.stringify(pv.atom.label)) return { atom: pv.atom.id, made: [] };
     pushUndo(); A(pv.atom.id).label = pv.label; version++;
+    return { atom: pv.atom.id, made: [] };
   }
 
   // ---------- the rail pen ----------
@@ -1004,10 +1005,9 @@
     if (e.code === 'Enter' || e.code === 'NumpadEnter') {
       if (word) { const core = coreFor(word.text); word = null; if (core) { const id = placeCore(core, pointer); setCaret(id); } hover = hit(pointer); }
       const tid = typing ? typing.atom : null;
-      let stay = null;
-      if (typing && typing.segs.length) { const pv = typedPreview(), j = growFrom(); if (pv && pv.pts && j >= 0 && pv.pts[j]) stay = { x: pv.pts[j].x, y: pv.pts[j].y }; }
-      commitTyping();
-      if (tid != null && A(tid)) { const at = stay && doc.atoms.find(o => dist(o, stay) < 0.5); setCaret(at ? at.id : tid); }
+      const j = typing && typing.segs.length ? growFrom() : -1;
+      const made = commitTyping();
+      if (tid != null && A(tid)) setCaret(j >= 0 && made && made.made[j] != null ? made.made[j] : tid);
       draw(); return;
     }
     if (e.code === 'Tab' && typing && curCore()) { e.preventDefault(); snap(); cycleForm(e.shiftKey ? -1 : 1); draw(); return; }
@@ -1031,7 +1031,7 @@
         if (!typing.text && !typing.segs.length) typing = null;
       }
       else if (word) { word.text = word.text.slice(0, -1); if (!word.text) word = null; }
-      else if (pen) penCancel();
+      else if (pen) { penCancel(); hover = hit(pointer); }
       else if (hover.kind === 'bond') { pushUndo(); removeBond(hover.bond.id); prune(); hover = hit(pointer); }
       else if (caretLive()) { const nbs = neighbors(caret); pushUndo(); removeAtom(caret); prune(); caret = null; const survivor = nbs.find(n => A(n.id)); if (survivor) setCaret(survivor.id); hover = hit(pointer); }
       else if (hover.kind === 'atom') { pushUndo(); removeAtom(hover.atom.id); prune(); hover = hit(pointer); }
@@ -1189,12 +1189,6 @@
       from = q; fromTrim = tq;
     });
     lgs.forEach((lg, i) => { if (lg) drawGroups(lg, pts[i], ACCENT, true); });
-    if (pts.length) {
-      const j = curIx(), g = j < 0 ? preview.atom : pts[j];
-      const lab = j < 0 ? !!(preview.atom.label || preview.head) : !!lgs[j];
-      ctx.strokeStyle = ACCENT; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.arc(g.x, g.y, lab ? 9 : j < 0 ? 7 : 5, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
-    }
     if (skel && preview.pos != null) { ctx.fillStyle = ACCENT; ctx.font = `12px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(preview.pos + ' 位', preview.at.x + 9, preview.at.y - 13); }
     if (skel) ghostMol(preview.core, id => preview.where.get(id));
     ctx.fillStyle = ACCENT; ctx.globalAlpha = 0.4;
@@ -1262,6 +1256,37 @@
     else t = doc.atoms.length ? `いまは${placeName()}。原子から引く / 結合の横をクリック / ⌥ドラッグで複製、⌘ドラッグで移動` : `いまは${placeName()}。クリックで置く、ドラッグで鎖、名前を打つと骨格`;
     hintEl.textContent = t;
   }
+  // Every quiet mark drawn over the document: the caret ring or the run's
+  // start dot and caret ring, and the rail preview during a drag.
+  function runRingRadius(j) {
+    if (j < 0) return (preview.atom.label || preview.head) ? 9 : 7;
+    const q = preview.pts[j];
+    return (q && (q.label || q.echo)) ? 9 : 5;
+  }
+  function overlayMarks() {
+    const marks = [];
+    if (pen) {
+      const n = pen.nodes, tip = A(last(n)), prev = n.length > 1 ? A(n[n.length - 2]) : null;
+      for (const c of candidates(tip, prev)) marks.push({ type: 'candidate', x: c.x, y: c.y, r: 2.2, alpha: 0.45 });
+      marks.push({ type: 'guide', x1: tip.x, y1: tip.y, x2: pointer.x, y2: pointer.y });
+      marks.push({ type: 'tip', x: tip.x, y: tip.y, r: 3.2, alpha: 1 });
+      if (pen.created.size >= 3) marks.push({ type: 'carbon', text: `C${pen.created.size}`, x: tip.x + 9, y: tip.y - 11 });
+      return marks;
+    }
+    const runStart = typing && typing.segs.length ? typing.atom : null;
+    if (runStart != null && A(runStart)) {
+      const a = A(runStart), lab = !!(a.label || typing.text);
+      marks.push({ type: 'start', x: a.x, y: a.y + (lab ? 13 : 0), r: 3, alpha: 0.55 });
+      if (preview && preview.pts && preview.pts.length) {
+        const j = curIx(), g = j < 0 ? preview.atom : preview.pts[j];
+        marks.push({ type: 'ring', x: g.x, y: g.y, r: runRingRadius(j), alpha: 0.55, width: 1.2 });
+      }
+    } else if (caretLive()) {
+      const a = A(caret);
+      marks.push({ type: 'ring', x: a.x, y: a.y, r: 9, alpha: 0.55, width: 1.2 });
+    }
+    return marks;
+  }
   function draw() {
     if (!W) return;
     INK = css('--foreground', '#0f172a'); ACCENT = css('--brand', '') || css('--primary', '#1d4ed8');
@@ -1307,28 +1332,20 @@
       const a = A(hover.atom.id);
       ctx.fillStyle = ACCENT; ctx.globalAlpha = 0.16; ctx.beginPath(); ctx.arc(a.x, a.y, 10, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
     }
-    if (!pen) {
-      const runStart = typing && typing.segs.length ? typing.atom : null;
-      if (runStart != null && A(runStart)) {
-        const a = A(runStart), lab = !!(a.label || typing.text);
-        ctx.fillStyle = ACCENT; ctx.globalAlpha = 0.55;
-        ctx.beginPath(); ctx.arc(a.x, a.y + (lab ? 13 : 0), 3, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
-      } else if (caretLive()) {
-        const a = A(caret);
-        ctx.strokeStyle = ACCENT; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.2;
-        ctx.beginPath(); ctx.arc(a.x, a.y, 9, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
-      }
-    }
-    if (pen) {
-      const n = pen.nodes, tip = A(last(n)), prev = n.length > 1 ? A(n[n.length - 2]) : null;
-      ctx.fillStyle = ACCENT; ctx.globalAlpha = 0.45;
-      for (const c of candidates(tip, prev)) { ctx.beginPath(); ctx.arc(c.x, c.y, 2.2, 0, TAU); ctx.fill(); }
-      ctx.globalAlpha = 0.3; ctx.strokeStyle = ACCENT; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
-      line(tip.x, tip.y, pointer.x, pointer.y); ctx.setLineDash([]);
-      ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(tip.x, tip.y, 3.2, 0, TAU); ctx.fill();
-      if (pen.created.size >= 3) {
-        ctx.font = `11px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-        ctx.fillText(`C${pen.created.size}`, tip.x + 9, tip.y - 11);
+    const marks = overlayMarks();
+    for (const m of marks) {
+      if (m.type === 'ring') {
+        ctx.strokeStyle = ACCENT; ctx.globalAlpha = m.alpha; ctx.lineWidth = m.width;
+        ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
+      } else if (m.type === 'guide') {
+        ctx.strokeStyle = ACCENT; ctx.globalAlpha = 0.3; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+        line(m.x1, m.y1, m.x2, m.y2); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      } else if (m.type === 'carbon') {
+        ctx.fillStyle = ACCENT; ctx.font = `11px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText(m.text, m.x, m.y);
+      } else {
+        ctx.fillStyle = ACCENT; ctx.globalAlpha = m.alpha;
+        ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
       }
     }
     setHint();
@@ -1346,24 +1363,36 @@
   resize();
 
   window.__proto = {
-    state: () => ({
-      caret: caretLive() ? caret : null,
-      atoms: doc.atoms.map(a => ({ id: a.id, shown: (() => { const g = labelGroups(a); return g ? g.groups.map(x => x.t + x.sub).join('') : ''; })(), label: a.label ? a.label.join('') : 'C', deg: bondsOf(a.id).length, x: Math.round(a.x), y: Math.round(a.y), px: a.x, py: a.y })),
-      bonds: doc.bonds.map(b => ({ a: b.a, b: b.b, order: b.order, stereo: b.stereo || null, len: Math.round(dist(A(b.a), A(b.b)) * 10) / 10 })),
-      rings: rings().rings.map(r => r.length),
-      place: place.kind === 'bond' ? (place.order === 2 ? 'double' : 'single') : (place.size === 6 && place.arom ? 'benzene' : `${place.size}-ring`),
-      ringN: place.kind === 'ring' ? place.size : null, ringArom: place.kind === 'ring' && place.arom,
-      room: preview && preview.room ? (() => {
-        const p = preview.room.target.get(preview.room.grabbed);
-        const deg = a => ((a * 180 / Math.PI + 540) % 360) - 180;
-        return { atom: preview.room.grabbed, angle: deg(preview.room.angle), newAngle: deg(preview.room.newAngle),
-          x: p.x, y: p.y, newX: preview.room.newPoint.x, newY: preview.room.newPoint.y };
-      })() : null,
-      pen: pen ? 'drag' : null, rail: pen ? (() => { const tip = A(last(pen.nodes)), prev = pen.nodes.length > 1 ? A(pen.nodes[pen.nodes.length - 2]) : null; return { candidates: candidates(tip, prev).length, created: pen.created.size }; })() : null, startDot: typing && typing.segs.length && A(typing.atom) ? typing.atom : null, hover: hover.kind + (hover.how ? ':' + hover.how : ''), tune: (() => { const i = tuneInfo(); return i ? { onAngle: i.onAngle, onLen: i.onLen, bondAngle: i.bondAngle } : null; })(), pointer: { x: Math.round(pointer.x), y: Math.round(pointer.y) }, word: word ? word.text : null, typing: typing ? curText() : null,
-      typed: typing ? [typing.text, ...typing.segs.map(g => '␣=#'[g.order - 1] + g.text)].join('') : null,
-      grow: typing && typing.segs.length ? curIx() : null,
-      preview: preview ? { mode: preview.mode, label: preview.label || null, pts: (preview.pts || []).map(q => (q.label || q.echo || []).join('')) } : null,
-    }),
+    state: () => {
+      const marks = overlayMarks();
+      const start = marks.find(m => m.type === 'start');
+      return {
+        caret: caretLive() ? caret : null,
+        atoms: doc.atoms.map(a => ({ id: a.id, shown: (() => { const g = labelGroups(a); return g ? g.groups.map(x => x.t + x.sub).join('') : ''; })(), label: a.label ? a.label.join('') : 'C', deg: bondsOf(a.id).length, x: Math.round(a.x), y: Math.round(a.y), px: a.x, py: a.y })),
+        bonds: doc.bonds.map(b => ({ a: b.a, b: b.b, order: b.order, stereo: b.stereo || null, len: Math.round(dist(A(b.a), A(b.b)) * 10) / 10 })),
+        rings: rings().rings.map(r => r.length),
+        place: place.kind === 'bond' ? (place.order === 2 ? 'double' : 'single') : (place.size === 6 && place.arom ? 'benzene' : `${place.size}-ring`),
+        ringN: place.kind === 'ring' ? place.size : null, ringArom: place.kind === 'ring' && place.arom,
+        room: preview && preview.room ? (() => {
+          const p = preview.room.target.get(preview.room.grabbed);
+          const deg = a => ((a * 180 / Math.PI + 540) % 360) - 180;
+          return { atom: preview.room.grabbed, angle: deg(preview.room.angle), newAngle: deg(preview.room.newAngle),
+            x: p.x, y: p.y, newX: preview.room.newPoint.x, newY: preview.room.newPoint.y };
+        })() : null,
+        pen: pen ? 'drag' : null,
+        rail: pen ? { candidates: marks.filter(m => m.type === 'candidate').length, created: pen.created.size } : null,
+        startDot: start && typing ? typing.atom : null,
+        overlay: marks,
+        hover: hover.kind + (hover.how ? ':' + hover.how : ''),
+        tune: (() => { const i = tuneInfo(); return i ? { onAngle: i.onAngle, onLen: i.onLen, bondAngle: i.bondAngle } : null; })(),
+        pointer: { x: Math.round(pointer.x), y: Math.round(pointer.y) },
+        word: word ? word.text : null,
+        typing: typing ? curText() : null,
+        typed: typing ? [typing.text, ...typing.segs.map(g => '␣=#'[g.order - 1] + g.text)].join('') : null,
+        grow: typing && typing.segs.length ? curIx() : null,
+        preview: preview ? { mode: preview.mode, label: preview.label || null, pts: (preview.pts || []).map(q => (q.label || q.echo || []).join('')) } : null,
+      };
+    },
   };
 })();
 </script>

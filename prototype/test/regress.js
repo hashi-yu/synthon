@@ -275,17 +275,45 @@ ok('click focus: Esc removes the focus', s.caret===null, s.caret);
   ok('a drag moves the caret to the pulled tip and typing stays there', s.caret===tip.id && s.atoms.find(a=>a.id===tip.id).label==='O' && s.atoms.find(a=>a.id===tip.id).deg===1, [s.caret,tip.id,s.atoms.find(a=>a.id===tip.id)]); }
 
 { await clear(); await move(200,200); await keys(['1']); await p.mouse.down(); await move(240,218,8); s = await raw();
-  const first = s.rail;
-  await move(320,230,16); s = await raw(); const longer = s.rail;
+  const first = s.overlay;
+  await move(320,230,16); s = await raw(); const longer = s.overlay;
   await p.mouse.up();
-  ok('drag shows the live rail preview and carbon count', first && first.candidates>0 && longer && longer.candidates>0 && longer.created>=3, [first,longer]); }
+  const has = (ms, t) => ms.some(m => m.type === t);
+  const carbon = longer.find(m => m.type === 'carbon');
+  ok('drag shows the live rail preview and carbon count', first.filter(m=>m.type==='candidate').length>0 && has(first,'guide') && has(first,'tip') && longer.filter(m=>m.type==='candidate').length>0 && has(longer,'guide') && has(longer,'tip') && carbon && carbon.text==='C5', [first,longer]); }
+
+{ await clear(); await move(200,200); await keys(['1']); await click(200,200);
+  await p.mouse.down(); await move(260,230,8);
+  await p.keyboard.press('Delete'); s = await raw(); const afterOne = s;
+  await p.keyboard.press('Delete'); s = await raw();
+  await p.mouse.up();
+  ok('Delete cancels a held drag without erasing the molecule', afterOne.pen===null && afterOne.atoms.length===2 && s.atoms.length===2 && s.bonds.length===1, [afterOne.pen,afterOne.atoms.length,s.atoms.length,s.bonds.length]); }
 
 { const g0 = await placeBond(); s = await raw(); const g1 = s.atoms[1];
   await click(g0.x,g0.y); s = await raw();
   await move(g1.x,g1.y); await p.mouse.down(); await move(g1.x,g1.y-40,8); await p.mouse.up(); s = await raw();
   const tip = s.atoms[s.atoms.length-1];
   await move(tip.x+80,tip.y+80); s = await raw();
-  ok('a committed drag leaves one caret on the tip and no rail', s.caret===tip.id && s.rail===null && s.pen===null, [s.caret,tip.id,s.rail,s.pen]); }
+  const rings = s.overlay.filter(m => m.type === 'ring');
+  ok('a committed drag leaves one caret on the tip and no rail', s.caret===tip.id && rings.length===1 && Math.abs(rings[0].x-tip.px)<0.5 && Math.abs(rings[0].y-tip.py)<0.5 && s.rail===null && s.pen===null, [s.caret,tip.id,rings,s.rail,s.pen]); }
+
+{ const g0 = await placeBond(); s = await raw(); const g1 = s.atoms[1];
+  await click(g0.x,g0.y); s = await raw();
+  await move(g1.x,g1.y); await p.mouse.down(); await move(g1.x,g1.y-40,8); await p.mouse.up(); s = await raw();
+  const tip = s.atoms[s.atoms.length-1];
+  await keys(['Escape']); s = await raw();
+  await move(tip.x+30,tip.y); await keys(['o','Enter']); s = await raw();
+  ok('a typing fallback near the last drag tip is gone', s.caret===null && s.atoms.find(a=>a.id===tip.id).label==='C', [s.caret,s.typed,s.atoms.find(a=>a.id===tip.id)]); }
+
+{ await clear(); await move(200,200); await keys(['1']); await click(200,200); await click(200,268); await click(200,200); s = await raw();
+  const other = s.atoms.find(a => Math.round(a.x)===200 && Math.round(a.y)===268);
+  const ringAt = async (x,y) => { for (let i=0;i<12;i++) { s = await raw(); const r = s.overlay.find(m => m.type==='ring'); if (r && Math.abs(r.x-x)<0.5 && Math.abs(r.y-y)<0.5) return true; await keys(['Comma']); } return false; };
+  await keys([' ']); const firstOk = await ringAt(200,234);
+  await keys([' ']); const secondOk = await ringAt(200,268);
+  await keys(['Enter']); s = await raw(); const newCaret = s.caret;
+  await keys(['o','Enter']); s = await raw();
+  const freshAtom = s.atoms.find(a => a.id===newCaret), otherAtom = s.atoms.find(a => a.id===other.id);
+  ok('Return rests the caret on the new run atom, not a coincident atom', firstOk && secondOk && other && newCaret!=null && newCaret!==other.id && freshAtom.label==='O' && otherAtom.label==='C', [firstOk,secondOk,other&&other.id,newCaret,freshAtom,otherAtom]); }
 
 { const g0 = await placeBond(); s = await raw(); const a1 = s.atoms[1];
   await click(a1.x,a1.y); await keys([' ','Enter']); s = await raw(); const a2 = s.atoms[s.atoms.length-1];
@@ -307,7 +335,8 @@ ok('click focus: Esc removes the focus', s.caret===null, s.caret);
 
 { await clear(); await move(200,200); await keys(['1']); await click(200,200); s = await raw(); const g0 = s.atoms[0];
   await move(g0.x+1,g0.y); await keys([' ']); s = await raw();
-  ok('a run started from hover shows the start dot', s.caret===null && s.startDot===g0.id && s.grow===0, [s.caret,s.startDot,g0.id,s.grow]); }
+  const start = s.overlay.find(m => m.type==='start'), at = s.atoms.find(a => a.id===g0.id);
+  ok('a run started from hover shows the start dot', s.caret===null && start && Math.abs(start.x-at.px)<0.5 && Math.abs(start.y-at.py)<0.5 && s.grow===0, [s.caret,start,at,s.grow]); }
 
 await clear(); await move(400,300); await keys(['b','e','n','z','e','n','e','Enter']); s = await raw();
 ok('K: a skeleton placed by Enter gets the focus', s.atoms.length===6 && s.caret!=null && s.caret===s.atoms[0].id, [s.atoms.length,s.caret]);

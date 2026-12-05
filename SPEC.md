@@ -32,7 +32,7 @@ Synthon is a macOS-only native chemical structure editor: Swift 5.10, AppKit, Co
 | Atom | Drag | Pull bonds along the rail directions. Moving back removes them. Reaching another atom bonds to it. A committed drag leaves the caret on the tip. |
 | Atom | Letters, `Return` | Replace the atom: `n`, `o`, `ome`, `cooh`. |
 | Atom | `Space`, optional letters, `Return` | Grow one single bond per `Space`. The letters label the atom at the run's caret: `␣ome`, `␣␣oh`. |
-| Atom | `=` or `#` in place of `Space` | Grow a double or triple bond: `=o`, `␣#n`. When the atom at the run's caret has no free valence, the bond grows from the nearest atom before it that has one. When no atom before it has one, the bond grows from the start atom and is drawn in red. |
+| Atom | `=` or `#` in place of `Space` | Grow a double or triple bond: `=o`, `␣#n`. When the atom at the run's caret has no free valence, the bond grows from the nearest atom before it that has one. When no atom before it has one, the bond grows from the start atom; the start atom's label is drawn in red. |
 | Atom, while growing | `←` `↑` `→` `↓` | Move the run's caret among the run's atoms and its start atom. It never leaves the run. |
 | Atom, while growing | `,` `.` | Turn the bond that leads to the run's caret to its next direction. |
 | Atom, while growing | `Esc` | Move the run's caret to the start atom and keep the run. With no bond yet, cancel the label. |
@@ -60,7 +60,8 @@ Rules that apply across the table:
 - Letters alone replace. A bond symbol before the letters grows. Case does not matter.
 - A replacement that the valence cannot carry is applied and drawn in red.
 - A right-click cancels a pen in progress. It does nothing else.
-- A typed run is a tree. The caret atom starts it; each new bond names the atom it grows from; the run keeps its own caret. Letters go to the atom at that caret. `Space`, `=`, and `#` grow from it, or from the nearest atom before it that still has a free valence. When no atom before it has one, the bond grows from the start atom and is drawn in red. Bare arrows move the run's caret and never leave the run. `Return` commits the whole run as one undo step.
+- A typed run is a tree. The caret atom starts it; each new bond names the atom it grows from; the run keeps its own caret. Letters go to the atom at that caret. `Space`, `=`, and `#` grow from it, or from the nearest atom before it that still has a free valence. When no atom before it has one, the bond grows from the start atom; the start atom's label is drawn in red. A run with at least one bond shows a dot on its start atom and a ring on the run's caret. Bare arrows move the run's caret and never leave the run. `Return` commits the whole run as one undo step.
+- Undo drops the caret when its atom no longer exists.
 - With a caret, typed input goes to the caret atom even while the pointer is over another atom. Pointer movement never removes the caret. Without a caret, typed input goes to the hovered atom. A drag leaves the caret on the atom it reached, so typing continues there.
 - A new bond from an atom that already has siblings avoids them by at least 50° and takes the roomiest direction.
 - A bond still in the preview already counts against the hydrogen count shown at the atom it grows from.
