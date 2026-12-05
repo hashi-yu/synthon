@@ -75,6 +75,17 @@ ok('click focus: Esc removes the focus', s.caret===null, s.caret);
   await click(g0.x,g0.y); s = await raw(); await keys(['Delete']); s = await raw();
   ok('Delete with nothing typed erases the caret atom and moves the caret to a neighbor', s.atoms.length===1 && s.atoms[0].id===o.id && s.caret===o.id, [s.atoms.length,s.caret,o.id]); }
 
+{ await placeBond(); await move(200,200); await keys(['b','o','g','u','s']); s = await raw(); const before = s.typed;
+  await click(640,80); s = await raw();
+  ok('a click elsewhere drops unconfirmed typing', before==='bogus' && s.typed===null && s.atoms.every(a=>a.label!=='bogus'), [before,s.typed]); }
+
+{ await placeBond(); const g0 = (await raw()).atoms[0]; await move(g0.x,g0.y); await keys(['Delete']); s = await raw();
+  ok('Delete erases the hovered atom when there is no caret', s.atoms.length===0 && s.caret===null, [s.atoms.length,s.caret]); }
+
+{ await placeBond(); const g0 = (await raw()).atoms[0];
+  await move(g0.x,g0.y); await p.mouse.down({button:'right'}); await p.mouse.up({button:'right'}); s = await raw();
+  ok('right-click does not erase', s.atoms.length===2, s.atoms.length); }
+
 await clear(); await move(400,300); await keys(['b','e','n','z','e','n','e','Enter']); s = await raw();
 ok('K: a skeleton placed by Enter gets the focus', s.atoms.length===6 && s.caret!=null && s.caret===s.atoms[0].id, [s.atoms.length,s.caret]);
 const f1 = s.caret;
