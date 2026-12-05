@@ -176,8 +176,8 @@ private final class Sequence {
 
         editor.move(330, 330)
         editor.down(330, 330)
-        editor.move(330 + 36 * 4.4, 332)
-        editor.up(330 + 36 * 4.4, 332)
+        editor.move(330 + 30 * 5.2 * scale, 332, steps: 40)
+        editor.up(330 + 30 * 5.2 * scale, 332)
         s = editor.snapshot
         report.verify(
             "drag lays a zigzag chain",
@@ -323,16 +323,16 @@ private final class Sequence {
         let moved0 = s.atoms[n0]
         editor.move(moved0.point.x, moved0.point.y)
         editor.down(moved0.point.x, moved0.point.y, modifiers: [.command])
-        editor.move(moved0.point.x + 50, moved0.point.y + 100, modifiers: [.command])
-        editor.up(moved0.point.x + 50, moved0.point.y + 100, modifiers: [.command])
+        editor.move(moved0.point.x + 50 * scale, moved0.point.y + 100 * scale, steps: 10, modifiers: [.command])
+        editor.up(moved0.point.x + 50 * scale, moved0.point.y + 100 * scale, modifiers: [.command])
         s = editor.snapshot
         let dx = s.atoms[n0].point.x - moved0.point.x
         let dy = s.atoms[n0].point.y - moved0.point.y
         report.verify(
             "cmd-drag moves the molecule",
             s.atoms.count == 2 * n0
-                && abs(dx - 50) <= 1
-                && abs(dy - 100) <= 1
+                && abs(dx - 50 * scale) <= scale
+                && abs(dy - 100 * scale) <= scale
                 && abs(s.atoms[0].point.x - top.point.x) < 0.001,
             "[\(dx), \(dy)] original \(s.atoms[0].point.x)"
         )
@@ -914,10 +914,10 @@ private final class Sequence {
             editor.move(200, 200)
             editor.keys(["1"])
             editor.down(200, 200)
-            editor.move(240, 218)
+            editor.move(200 + 40 * scale, 200 + 18 * scale, steps: 8)
             s = editor.snapshot
             let first = s.overlay
-            editor.move(200 + 120 * scale, 200 + 30 * scale)
+            editor.move(200 + 120 * scale, 200 + 30 * scale, steps: 16)
             s = editor.snapshot
             let longer = s.overlay
             editor.up(200 + 120 * scale, 200 + 30 * scale)
@@ -987,13 +987,13 @@ private final class Sequence {
             s = editor.snapshot
             editor.move(g1.point.x, g1.point.y)
             editor.down(g1.point.x, g1.point.y)
-            editor.move(g1.point.x, g1.point.y - 40)
-            editor.up(g1.point.x, g1.point.y - 40)
+            editor.move(g1.point.x, g1.point.y - 40 * scale, steps: 8)
+            editor.up(g1.point.x, g1.point.y - 40 * scale)
             s = editor.snapshot
             let tip = s.atoms.last!
             editor.keys(["Escape"])
             s = editor.snapshot
-            editor.move(tip.point.x + 30, tip.point.y)
+            editor.move(tip.point.x + 30 * scale, tip.point.y)
             editor.keys(["o", "Enter"])
             s = editor.snapshot
             let tipAtom = s.atoms.first { $0.id == tip.id }!
@@ -2252,8 +2252,15 @@ private final class EditorDriver {
         Editor.handle(event, state: &state, zoom: zoom)
     }
 
-    func move(_ x: Double, _ y: Double, modifiers: EditorModifiers = []) {
-        send(.pointerMove(point: Point2D(x: x, y: y), modifiers: modifiers))
+    /// Moves in `steps` even moves from the last pointer position, as
+    /// Puppeteer's `mouse.move(x, y, {steps})` does.
+    func move(_ x: Double, _ y: Double, steps: Int = 1, modifiers: EditorModifiers = []) {
+        let from = state.pointer.x > -900 ? state.pointer : Point2D(x: x, y: y)
+        for step in 1...max(steps, 1) {
+            let t = Double(step) / Double(max(steps, 1))
+            let point = Point2D(x: from.x + (x - from.x) * t, y: from.y + (y - from.y) * t)
+            send(.pointerMove(point: point, modifiers: modifiers))
+        }
     }
 
     func down(_ x: Double, _ y: Double, button: EditorButton = .left, modifiers: EditorModifiers = []) {
