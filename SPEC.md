@@ -62,6 +62,8 @@ Rules that apply across the table:
 - A right-click cancels a pen in progress. It does nothing else.
 - A typed run is a tree. The caret atom starts it; each new bond names the atom it grows from; the run keeps its own caret. Letters go to the atom at that caret. `Space`, `=`, and `#` grow from it, or from the nearest atom before it that still has a free valence. When no atom before it has one, the bond grows from the start atom; the start atom's label is drawn in red. A run with at least one bond shows a dot on its start atom and a ring on the run's caret. Bare arrows move the run's caret and never leave the run. `Return` commits the whole run as one undo step.
 - Undo drops the caret when its atom no longer exists.
+- When an erase takes the caret atom, including an atom pruned because its last bond was erased, the caret moves to a former neighbor that survives. With none, the caret goes away.
+- A key that changes the document sets the hover target to what is under the pointer, as a pointer move would. A `,` or `.` nudge keeps the nudged bond as the hover target.
 - With a caret, typed input goes to the caret atom even while the pointer is over another atom. Pointer movement never removes the caret. Without a caret, typed input goes to the hovered atom. A drag leaves the caret on the atom it reached, so typing continues there.
 - A new bond from an atom that already has siblings avoids them by at least 50° and takes the roomiest direction.
 - A bond still in the preview already counts against the hydrogen count shown at the atom it grows from.
