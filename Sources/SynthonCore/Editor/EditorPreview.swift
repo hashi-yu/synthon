@@ -715,12 +715,21 @@ extension Editor {
                 ? "Click or press Return to place"
                 : "Type a skeleton name (indole, py, naph, quinoline, furan …)"
         }
-        if case .typing = state.mode {
+        let liveCaret = state.caret.map { EditorDocument.atom(state.document, $0) != nil } ?? false
+        if case .typing(let typing) = state.mode {
+            let core = currentCore(typing)
+            if !typing.segments.isEmpty, core == nil {
+                return "Letters and bonds go to the ringed atom. Arrows move the ring, Esc sends it to the dot, , . turn it. Return commits, ⌘Z steps back one key"
+            }
+            if core != nil, EditorSkeletons.textForm(for: currentText(typing)) != nil {
+                let form = typing.form ?? EditorSkeletons.defaultForm(for: currentText(typing))
+                return "Tab switches between text and structure (now \(form == .text ? "text" : "structure")). Return commits"
+            }
             switch typed {
             case .skeleton(_, _, _, _, _, _, let count, _, _, _):
                 return "Attach the skeleton. Tab changes the attachment atom (\(count) sites). Return commits"
             case .sprout:
-                return "Space grows. Arrows move the ring. , . turn it. Return commits, Esc returns to the start"
+                return "Space grows. , . turn it. Return commits, Esc cancels"
             default:
                 return "Type replaces the atom. Return commits, Esc cancels"
             }
@@ -730,7 +739,7 @@ extension Editor {
         }
 
         let placementName = state.placement.name
-        if state.caret != nil {
+        if liveCaret {
             return "Type at the caret (␣cooh, n␣, ␣=o␣ome). Arrows move it, click an atom to move it, Esc removes it"
         }
         switch state.hover {
