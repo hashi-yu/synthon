@@ -366,7 +366,7 @@
   const curText = () => { const k = curIx(); return k >= 0 ? typing.segs[k].text : typing.text; };
   const setCur = t => { const k = curIx(); if (k >= 0) typing.segs[k].text = t; else typing.text = t; delete typing.form; typing.att = 0; };
   const tipText = () => typing.segs.length ? last(typing.segs).text : typing.text;
-  const curCore = () => curIx() === typing.segs.length - 1 ? coreFor(curText()) : null;
+  const curCore = () => curIx() === typing.segs.length - 1 ? runCore(curText()) : null;
   // Cmd+Z steps back one key inside the run.
   const snap = () => { if (typing) (typing.hist = typing.hist || []).push(JSON.stringify({ text: typing.text, segs: typing.segs, cur: typing.cur, form: typing.form, att: typing.att })); };
   function stepBack() {
@@ -405,7 +405,7 @@
   const formOf = w => textForm(w) ? (typing.form || (w === 'ph' ? 'text' : 'struct')) : 'struct';
   // Tab steps to the next way the word can come out, skipping ones that look the same.
   function cycleForm(dir) {
-    const w = curText(), core = coreFor(w), n = coreAttach(core).length;
+    const w = curText(), core = runCore(w), n = coreAttach(core).length;
     const structs = Array.from({ length: n }, (_, i) => ({ form: 'struct', att: i }));
     const list = !textForm(w) ? structs : w === 'ph' ? [{ form: 'text' }, ...structs] : [...structs, { form: 'text' }];
     const use = st => { typing.form = st.form; typing.att = st.att || 0; };
@@ -440,7 +440,7 @@
     const atom = A(typing.atom);
     let parsed = parseTyped(cur) || (typing.segs.length ? { label: null, free: 4 } : null);
     if (!atom || !parsed) return null;
-    let core = coreFor(cur);
+    let core = runCore(cur);
     if (core && formOf(cur) === 'text') { core = null; parsed = { label: textForm(cur), free: 1 }; }
     if (core) { const pv = skeletonPreview(atom, core); if (pv) { pv.head = headOf(); labelPts(pv.pts, true); } return pv; }
     const fits = parsed.free >= orderSum(atom.id);
@@ -487,12 +487,14 @@
   const ALIAS = { py: 'pyridine', naph: 'naphthalene' };
   const coreCache = {};
   function coreFor(text) {
-    const name = text === 'ph' ? 'benzene' : (ALIAS[text] || text);
+    const name = ALIAS[text] || text;
     if (!CORE_SPECS[name]) return null;
     if (!coreCache[name]) { coreCache[name] = buildCore(CORE_SPECS[name]); coreCache[name].name = name; }
     return coreCache[name];
   }
-  const coreNames = [...Object.keys(CORE_SPECS), ...Object.keys(ALIAS), 'ph'];
+  const coreNames = [...Object.keys(CORE_SPECS), ...Object.keys(ALIAS)];
+  // In a typed run, ph is also benzene. On empty canvas it is not a skeleton name.
+  const runCore = text => coreFor(text === 'ph' ? 'benzene' : text);
   function placeCore(core, p) {
     pushUndo();
     const map = new Map();
@@ -939,7 +941,7 @@
     if (e.button !== 0) return;
     if (pen) {
       if (pen.moved < 4 && pen.steps.length === 0 && pen.created.size === 0) {
-        const id = pen.nodes[0]; penCancel(); setCaret(id); hover = hit(p); draw(); return;
+        const id = pen.nodes[0]; penCancel(); setCaret(id); press = null; hover = hit(p); draw(); return;
       }
       const tip = A(last(pen.nodes));
       if (pen.steps.length === 0 && dist(p, tip) >= 8) {
@@ -986,12 +988,13 @@
       if (tuneKey(e.shiftKey ? 0 : sign * rad(1), e.shiftKey ? sign : 0, e.altKey)) draw();
       return;
     }
+    if ((e.code === 'ArrowUp' || e.code === 'ArrowDown') && (e.metaKey || e.ctrlKey)) { e.preventDefault(); return; }
     if (/^Arrow/.test(e.code) && !e.metaKey && !e.ctrlKey) {
       // A bare arrow moves the caret. Shift does not turn or resize anything.
       e.preventDefault();
       if (pen || word) return;
       if (typing) {
-        if (!e.shiftKey && !coreFor(tipText())) { const gt = growTargets(); if (gt && gt.t[e.code] != null) { typing.cur = gt.t[e.code]; draw(); } }
+        if (!e.shiftKey && !runCore(tipText())) { const gt = growTargets(); if (gt && gt.t[e.code] != null) { typing.cur = gt.t[e.code]; draw(); } }
         return;
       }
       if (e.shiftKey) return;
@@ -1004,7 +1007,7 @@
       typing = null; word = null; undo(); hover = hit(pointer); draw(); return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.code === 'Escape' && typing && typing.segs.length) { if (!coreFor(tipText())) typing.cur = -1; draw(); return; }
+    if (e.code === 'Escape' && typing && typing.segs.length) { if (!runCore(tipText())) typing.cur = -1; draw(); return; }
     if (e.code === 'Escape') {
       if (!typing && !word && !pen) caret = null;
       if (pen) penCancel(); if (grab) { restore(grab.snap); grab = null; } if (tune) { restore(tune.snap); tune = null; }
@@ -1255,16 +1258,15 @@
   function setHint() {
     let t = '';
     if (note) t = note;
+    else if (tune) t = '離すと確定。標準に合うと青くなる。Shift を押している間は、その先の向きを保つ';
+    else if (grab) t = grab.copy ? '離すと複製を置く。Esc でやめる' : '離すと移動を確定。Esc でやめる';
+    else if (word) t = coreFor(word.text) ? 'クリックまたは Enter で置く' : '骨格名を入力中（indole, py, naph, quinoline, furan …）';
     else if (!typing && !pen && !word && caretLive()) t = '打つと ○ の原子に付く（␣cooh, n␣, ␣=o␣ome）。矢印キーで ○ を隣へ、原子をクリックでそこへ。Esc で外す';
     else if (typing && typing.segs.length && !curCore()) t = `文字と結合は ○ の原子に入る。矢印キーで ○ を動かす。Esc で ● へ戻す。, . で向きを変える。Enter で確定、⌘Z で 1 手戻す`;
     else if (typing && curCore() && textForm(curText())) t = `Tab で文字と構造を切り替える（いまは${formOf(curText()) === 'text' ? '文字' : '構造'}）。Enter で確定`;
     else if (!typing && !pen && hover.kind === 'atom') t = 'クリックで ○ を置く。ドラッグで鎖を引く';
-    else if (tune) t = '離すと確定。標準に合うと青くなる。Shift を押している間は、その先の向きを保つ';
-    else if (grab) t = grab.copy ? '離すと複製を置く。Esc でやめる' : '離すと移動を確定。Esc でやめる';
-    else if (word) t = coreFor(word.text) ? 'クリックまたは Enter で置く' : '骨格名を入力中（indole, py, naph, quinoline, furan …）';
     else if (typing) t = preview && preview.mode === 'skeleton' ? `骨格をつなぐ。Tab でつなぐ位置が変わる（${preview.count} か所）。Enter で確定` : preview && preview.mode === 'sprout' ? 'スペースで伸びる。, . で向き。Enter で確定、Esc でやめる' : '原子を置き換える。Enter で確定、Esc でやめる';
     else if (pen) t = '離すと確定。戻ると取り消し';
-    else if (hover.kind === 'atom') t = '打つと置き換わる。スペースで結合が生える（n, ␣ome, ␣␣oh, =o, ␣#n）。Delete で消す';
     else if (hover.kind === 'bond') t = 'クリックで結合次数。ドラッグか , . で角度、Shift+, . で長さ（⌥ で先の向きを保つ）';
     else if (hover.kind === 'ring') t = 'クリックで二重結合を入れる / 外す';
     else if (hover.kind === 'stamp') t = `クリックで${placeName()}を置く。数字キー 1–8 で結合か環を選ぶ` + (hover.how === 'free' ? '。ドラッグなら鎖' : '');

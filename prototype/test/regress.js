@@ -557,6 +557,9 @@ await keys([' ','Enter']); s = await raw();
   ok('ph tab: a second Tab returns to text', lab(s)==='Ph:1' && s.atoms.length===3, [lab(s),s.atoms.length]); }
 { const g0 = await placeBond(); await move(g0.x,g0.y); await keys([' ','p','y','Enter']); s = await raw();
   ok('ph tab: Space py comes out as the ring first', s.rings.join()==='6' && lab(s)==='N:2', [s.rings,lab(s)]); }
+{ await clear(); await keys(['1']); await move(220,250); await keys(['p','h','Enter']); s = await raw(); const afterReturn = s.atoms.length;
+  await clear(); await move(220,250); await keys(['p','h']); await click(220,250); s = await raw();
+  ok('ph tab: ph on empty canvas is not a skeleton name', afterReturn===0 && s.atoms.length===2 && s.rings.length===0, [afterReturn,s.atoms.length,s.rings]); }
 { const g0 = await placeBond(); await move(g0.x,g0.y); await keys([' ','p','y']); await shift('Tab'); await keys(['Enter']); s = await raw();
   ok('ph tab: Shift+Tab on py gives the text Py', lab(s)==='Py:1' && s.atoms.length===3, [lab(s),s.atoms.length]); }
 { const g0 = await placeBond(); await move(g0.x,g0.y); await keys([' ','i','n','d','o','l','e','Enter']); s = await raw();
