@@ -184,7 +184,8 @@ extension Editor {
             }
 
             let count = options.count
-            let selected = ((defaultValue + segment.turn) % count + count) % count
+            let flip = sin(options[defaultValue]) > 1e-6 ? -1 : 1
+            let selected = ((defaultValue + segment.turn * flip) % count + count) % count
             let angle = options[selected]
             alternatives = options.enumerated()
                 .filter { $0.offset != selected }
@@ -442,14 +443,14 @@ extension Editor {
             case .skeleton(_, _, _, _, _, _, let count):
                 return "Attach the skeleton. Tab changes the attachment atom (\(count) sites). Return commits"
             case .sprout:
-                return "Space grows. ← → turns, ↑ ↓ wedge and hash. Return commits, Esc cancels"
+                return "Space grows. ← → turns. Return commits, Esc cancels"
             default:
                 return "Type replaces the atom. Return commits, Esc cancels"
             }
         }
         if case .pen(let pen) = state.mode {
             return pen.phase == .latch
-                ? "Move and click to commit a bond, then keep going. Click the same place again or Esc stops"
+                ? "Move to trace, click or Return to commit. Esc cancels"
                 : "Release to commit. Drag back to remove"
         }
 
@@ -458,7 +459,7 @@ extension Editor {
         case .atom:
             return "Type to replace. Space grows a bond (n, ␣ome, ␣␣oh, =o, ␣#n). Delete removes"
         case .bond:
-            return "Click cycles single, double, triple. Drag or ← → adjusts the angle, Shift+← → the length (⌥ keeps the far side's direction). ↑ wedge, ↓ hash"
+            return "Click cycles single, double, triple. Drag or ← → adjusts the angle, Shift+← → the length (⌥ keeps the far side's direction)"
         case .ring:
             return "Click to add or remove alternating double bonds"
         case .stamp(_, let how):

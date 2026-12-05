@@ -9,11 +9,7 @@ final class CanvasNSView: NSView {
     var zoom: CGFloat = 1
     var pan = CGPoint.zero
 
-    private enum SpaceState: Equatable {
-        case up, held, panning
-    }
-
-    private var space: SpaceState = .up
+    private var isPanning = false
     var showDiff = false
     private var lastPanPoint = CGPoint.zero
     var reactionDrag: ReactionDrag?
@@ -140,9 +136,9 @@ final class CanvasNSView: NSView {
 
         cheatLabel.stringValue = """
         Click canvas: place ring   ·   Drag: zigzag chain   ·   Type a name: skeleton
-        Atom: letters replace, Space/=/ # grows, ← → turn, ↑ ↓ stereo, Delete erases
+        Atom: letters replace, Space/=/ # grows, ← → turn, Delete erases
         Bond click: order   ·   drag / ← →: angle, ⇧← →: length   ·   ring: aromatize   ·   Skeleton: Tab
-        ⌥drag: duplicate molecule   ·   ⌘drag: move molecule   ·   Space-drag or middle-drag: pan
+        ⌥drag: duplicate molecule   ·   ⌘drag: move molecule   ·   Middle-drag: pan
         ⌘Z / ⇧⌘Z undo / redo   ·   Esc cancels   ·   Return commits typed input
         """
         cheatLabel.font = Theme.font(size: 11.5)
@@ -253,10 +249,6 @@ final class CanvasNSView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let world = worldPoint(event)
-        if space == .held {
-            beginPan(event)
-            return
-        }
         let hit = Editor.hit(editor, at: world, zoom: Double(zoom))
         switch hit {
         case .reactionHandle(let molecule):
@@ -274,10 +266,6 @@ final class CanvasNSView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if space == .panning {
-            panBy(event)
-            return
-        }
         let world = worldPoint(event)
         if reactionDrag != nil {
             reactionDrag?.current = world
@@ -290,10 +278,6 @@ final class CanvasNSView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         let world = worldPoint(event)
-        if space == .panning {
-            space = .up
-            return
-        }
         if let drag = reactionDrag {
             reactionDrag = nil
             guard world.x - drag.start.x >= 24 / Double(zoom) else {
@@ -332,11 +316,11 @@ final class CanvasNSView: NSView {
     }
 
     override func otherMouseDragged(with event: NSEvent) {
-        if space == .panning { panBy(event) } else { super.otherMouseDragged(with: event) }
+        if isPanning { panBy(event) } else { super.otherMouseDragged(with: event) }
     }
 
     override func otherMouseUp(with event: NSEvent) {
-        space = .up
+        isPanning = false
         super.otherMouseUp(with: event)
     }
 
@@ -367,7 +351,7 @@ final class CanvasNSView: NSView {
     }
 
     private func beginPan(_ event: NSEvent) {
-        space = .panning
+        isPanning = true
         lastPanPoint = convert(event.locationInWindow, from: nil)
     }
 
@@ -401,24 +385,8 @@ final class CanvasNSView: NSView {
             super.keyDown(with: event)
             return
         }
-        if event.keyCode == 49 {
-            if event.isARepeat { return }
-            space = .held
-            return
-        }
+        if event.keyCode == 49 && event.isARepeat { return }
         handleKey(event)
-    }
-
-    override func keyUp(with event: NSEvent) {
-        if event.keyCode == 49 {
-            let wasHeld = space == .held
-            space = .up
-            if wasHeld {
-                handleKey(event)
-            }
-        } else {
-            super.keyUp(with: event)
-        }
     }
 
     private func handleKey(_ event: NSEvent) {

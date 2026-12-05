@@ -21,20 +21,18 @@ The Phase 0 app guessed intent from freehand mouse strokes. Two rewrites of the 
 | Anywhere | `3` `4` `5` `7` `8` | Set a saturated ring of that size. |
 | Anywhere | `6` | Set cyclohexane. Press `6` again to switch between cyclohexane and benzene. |
 | Atom | Drag | Pull bonds along fixed 120° directions. Move back to remove them. |
-| Atom | Click, move, click | The same as a drag, without holding the button. Each click commits and continues from the new end. Click again without moving, or press `Esc`, to stop. |
+| Atom | Click, move, click | The same as a drag, without holding the button. A click or `Enter` commits and ends the pen. Click without moving, or press `Esc`, to stop. |
 | Atom | Type letters, `Enter` | Replace the atom: `n`, `o`, `ome`, `cooh`. |
 | Atom | `Space`, optional letters, `Enter` | Grow one single bond per `Space`. The letters label the last atom: `␣ome`, `␣␣oh`. |
 | Atom | `=` or `#` in place of `Space` | Grow a double or triple bond: `=o`, `␣#n`. |
 | Atom, while growing | `←` `→` | Turn the last bond to the next open direction. |
-| Atom, while growing | `↑` `↓` | Make the last bond a wedge or a hash. Press the same key again to clear it. |
 | Atom, while growing | `Backspace` | Remove the last letter, then the last bond. |
 | Atom | `Space`, a skeleton name, `Enter` | Attach the skeleton by one bond: `␣py`, `␣indole`. Press `Tab` to change which skeleton atom is attached. |
 | Atom | A skeleton name, `Enter` | Make the atom one of the skeleton's atoms. `Tab` changes which one. |
 | Bond | Click | Cycle single, double, triple. |
-| Bond | `↑` `↓` | Make the bond a wedge or a hash. The narrow end is the end nearer the pointer. |
 | Bond | Drag | Adjust the bond. The end nearer the pointer follows it, so both the angle and the length change. Everything beyond that end turns with the bond. |
 | Bond | `Shift`-drag | The same, but everything beyond keeps its own direction and only shifts. |
-| Bond | `←` `→` | Turn the bond by 1°. With `Option`, keep the direction beyond. |
+| Bond | `←` `→` | Turn the bond by 1° in the screen direction of the arrow. With `Option`, keep the direction beyond. |
 | Bond | `Shift`+`←` `→` | Change the bond length by 1 pt. |
 | Inside a ring | Click | Add or remove the alternating double bonds. |
 | Atom or bond | `Delete` | Erase it. |

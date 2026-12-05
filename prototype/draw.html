@@ -278,9 +278,9 @@
         };
         def = seg.order === 3 || segs[k - 1].order === 3 ? 1 : room(opts[0]) >= room(opts[2]) ? 0 : 2;
       }
-      const n = opts.length, ang = opts[(((def + seg.turn) % n) + n) % n];
+      const n = opts.length, flip = Math.sin(opts[def]) > 1e-6 ? -1 : 1, ang = opts[(((def + seg.turn * flip) % n) + n) % n];
       alts = opts.filter(a => a !== ang).map(a => ({ x: cur.x + L * Math.cos(a), y: cur.y + L * Math.sin(a) }));
-      cur = { x: cur.x + L * Math.cos(ang), y: cur.y + L * Math.sin(ang), order: seg.order, stereo: seg.stereo || null };
+      cur = { x: cur.x + L * Math.cos(ang), y: cur.y + L * Math.sin(ang), order: seg.order, stereo: null };
       pts.push(cur); prevAng = ang;
     });
     return { pts, alts };
@@ -506,15 +506,6 @@
     return ids;
   }
   function applyPlan(plan) { pushUndo(); realizePlan(plan); }
-  function setStereo(id, kind) {
-    const b = doc.bonds.find(x => x.id === id);
-    if (!b) return;
-    pushUndo();
-    const flip = dist(pointer, A(b.b)) < dist(pointer, A(b.a));
-    if (!flip && b.stereo === kind) b.stereo = null;
-    else { if (flip) [b.a, b.b] = [b.b, b.a]; b.order = 1; b.stereo = kind; }
-    version++;
-  }
   // Adjust one drawn bond: the end nearer the pointer moves, the other end
   // is the pivot. Everything beyond the moved end turns with the bond.
   // With `keep`, it keeps its own direction and only shifts.
@@ -580,9 +571,11 @@
     if (id == null) return false;
     const t = tuneStart(id, pointer, live ? live.grabbed : null);
     if (!t) { note = '環の結合は動かせない'; return true; }
-    if (!live) { pushUndo(); nudge = { bond: id, grabbed: t.grabbed, pivot: t.pivot, at: { x: pointer.x, y: pointer.y } }; }
+    if (!live) pushUndo();
     const P = A(t.pivot), g = A(t.grabbed);
-    tuneTo(t, Math.atan2(g.y - P.y, g.x - P.x) + dAng, Math.max(8, dist(g, P) + dLen), keep);
+    const dir = live ? live.dir : (g.y - P.y) > 1e-6 ? -1 : 1;
+    if (!live) nudge = { bond: id, grabbed: t.grabbed, pivot: t.pivot, at: { x: pointer.x, y: pointer.y }, dir };
+    tuneTo(t, Math.atan2(g.y - P.y, g.x - P.x) + dAng * dir, Math.max(8, dist(g, P) + dLen), keep);
     return true;
   }
   function component(seed) {
@@ -759,10 +752,8 @@
     }
     if (pen && pen.mode === 'latch') {
       penUpdate(p);
-      const tip = last(pen.nodes), made = penNewBonds() > 0;
       penCommit();
-      if (made) { penStart(tip, null, p); pen.mode = 'latch'; }
-      press = null; hover = pen ? { kind: 'none' } : hit(p); draw(); return;
+      press = null; hover = hit(p); draw(); return;
     }
     hot = null;
     const h = hit(p);
@@ -832,6 +823,7 @@
     return e.code === 'Digit3' && e.shiftKey ? 3 : 0;
   }
   window.addEventListener('keydown', e => {
+    if (e.code === 'ArrowUp' || e.code === 'ArrowDown') { e.preventDefault(); return; }
     if ((e.metaKey || e.ctrlKey) && e.code === 'KeyZ') { e.preventDefault(); typing = null; word = null; undo(); hover = hit(pointer); draw(); return; }
     if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !e.metaKey && !e.ctrlKey && !typing && !pen && !word) {
       const sign = e.code === 'ArrowRight' ? 1 : -1;
@@ -839,22 +831,13 @@
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.code === 'Escape') { if (pen) penCancel(); if (grab) { restore(grab.snap); grab = null; } if (tune) { restore(tune.snap); tune = null; } typing = null; word = null; draw(); return; }
-    if (e.code === 'Enter') {
+    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
       if (word) { const core = coreFor(word.text); word = null; if (core) placeCore(core, pointer); hover = hit(pointer); }
+      if (pen && pen.mode === 'latch') { penCommit(); hover = hit(pointer); draw(); return; }
       commitTyping(); draw(); return;
     }
     if (e.code === 'Tab' && typing && coreFor(typing.text)) {
       e.preventDefault(); typing.att = (typing.att || 0) + (e.shiftKey ? -1 : 1); draw(); return;
-    }
-    if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
-      const kind = e.code === 'ArrowUp' ? 'wedge' : 'hash';
-      if (typing && typing.segs.length) {
-        e.preventDefault();
-        const seg = last(typing.segs);
-        if (seg.order === 1) seg.stereo = seg.stereo === kind ? null : kind;
-        draw(); return;
-      }
-      if (!typing && !pen && !word && hover.kind === 'bond') { e.preventDefault(); setStereo(hover.bond.id, kind); draw(); return; }
     }
     if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && typing && typing.segs.length) {
       e.preventDefault();
@@ -933,7 +916,7 @@
   document.getElementById('clear').addEventListener('click', () => {
     if (pen) penCancel();
     if (doc.atoms.length) { pushUndo(); doc.atoms = []; doc.bonds = []; version++; }
-    hot = null; typing = null; word = null; hover = { kind: 'none' }; draw(); cv.focus();
+    hot = null; typing = null; word = null; nudge = null; hover = { kind: 'none' }; draw(); cv.focus();
   });
 
   // ---------- rendering ----------
@@ -1087,10 +1070,10 @@
     else if (tune) t = '離すと確定。標準に合うと青くなる。Shift を押している間は、その先の向きを保つ';
     else if (grab) t = grab.copy ? '離すと複製を置く。Esc でやめる' : '離すと移動を確定。Esc でやめる';
     else if (word) t = coreFor(word.text) ? 'クリックまたは Enter で置く' : '骨格名を入力中（indole, py, naph, quinoline, furan …）';
-    else if (typing) t = preview && preview.mode === 'skeleton' ? `骨格をつなぐ。Tab でつなぐ位置が変わる（${preview.count} か所）。Enter で確定` : preview && preview.mode === 'sprout' ? 'スペースで伸びる。← → で向き、↑ ↓ で楔と破線。Enter で確定、Esc でやめる' : '原子を置き換える。Enter で確定、Esc でやめる';
-    else if (pen) t = pen.mode === 'latch' ? '動かしてクリックで結合を確定、そのまま次へ。同じ場所をもう一度クリックか Esc で終わる' : '離すと確定。戻ると取り消し';
+    else if (typing) t = preview && preview.mode === 'skeleton' ? `骨格をつなぐ。Tab でつなぐ位置が変わる（${preview.count} か所）。Enter で確定` : preview && preview.mode === 'sprout' ? 'スペースで伸びる。← → で向き。Enter で確定、Esc でやめる' : '原子を置き換える。Enter で確定、Esc でやめる';
+    else if (pen) t = pen.mode === 'latch' ? '動かしてなぞり、クリックまたは Enter で確定。Esc でやめる' : '離すと確定。戻ると取り消し';
     else if (hover.kind === 'atom') t = '打つと置き換わる。スペースで結合が生える（n, ␣ome, ␣␣oh, =o, ␣#n）。Delete で消す';
-    else if (hover.kind === 'bond') t = 'クリックで結合次数。ドラッグか ← → で角度、Shift+← → で長さ（⌥ で先の向きを保つ）。↑ ↓ で楔と破線';
+    else if (hover.kind === 'bond') t = 'クリックで結合次数。ドラッグか ← → で角度、Shift+← → で長さ（⌥ で先の向きを保つ）';
     else if (hover.kind === 'ring') t = 'クリックで二重結合を入れる / 外す';
     else if (hover.kind === 'stamp') t = `クリックで${placeName()}を置く。数字キー 1–8 で結合か環を選ぶ` + (hover.how === 'free' ? '。ドラッグなら鎖' : '');
     else t = doc.atoms.length ? `いまは${placeName()}。原子から引く / 結合の横をクリック / ⌥ドラッグで複製、⌘ドラッグで移動` : `いまは${placeName()}。クリックで置く、ドラッグで鎖、名前を打つと骨格`;

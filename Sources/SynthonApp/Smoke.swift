@@ -32,29 +32,20 @@ enum SmokeRunner {
             extraChecks: nil
         ) && passed
         passed = runBenchmark(
-            name: "trans-4-aminocyclohexanol",
+            name: "4-aminocyclohexanol",
             draw: drawCyclohexanol,
             expectedAtoms: 8,
             expectedLabels: ["N:1", "O:1"],
             expectedBonds: 8,
             expectedDoubleBonds: 0,
             expectedTripleBonds: 0,
-            expectedStereo: [.wedge, .dash],
+            expectedStereo: [],
             expectedLabelsInSVG: ["N", "O"],
-            extraChecks: { view in
-                let ring = Array(view.atoms.prefix(6))
-                let top = ring.min { $0.point.y < $1.point.y }!
-                let bottom = ring.max { $0.point.y < $1.point.y }!
-                let wedge = view.bonds.first { $0.stereo == .wedge }
-                let dash = view.bonds.first { $0.stereo == .dash }
-                return [
-                    (wedge?.a == top.atom.id, "wedge narrow end at C1"),
-                    (dash?.a == bottom.atom.id, "hash narrow end at C4")
-                ]
-            }
+            extraChecks: nil
         ) && passed
         passed = runBondDragCheck() && passed
         passed = runPlacementCheck() && passed
+        passed = runRolloverCheck() && passed
         print(passed ? "SMOKE PASS" : "SMOKE FAIL")
         return passed ? 0 : 1
     }
@@ -110,13 +101,11 @@ enum SmokeRunner {
 
         driver.move(top.point)
         driver.press(.space)
-        driver.press(.arrowUp)
         driver.type("oh")
         driver.press(.returnKey)
 
         driver.move(bottom.point)
         driver.press(.space)
-        driver.press(.arrowDown)
         driver.type("nh2")
         driver.press(.returnKey)
     }
@@ -259,6 +248,41 @@ enum SmokeRunner {
             )
         }
         print("SMOKE placement: default bond, 2 double, 6 cyclohexane, 6 twice benzene")
+        return ok
+    }
+
+    /// Space fires on keyDown now. Fast typing can deliver the next key before
+    /// Space's key-up, which must grow a bond rather than replace the atom.
+    private static func runRolloverCheck() -> Bool {
+        _ = NSApplication.shared
+        var ok = true
+        func check(_ condition: Bool, _ message: @autoclosure () -> String) {
+            if !condition {
+                print("SMOKE FAIL rollover: \(message())")
+                ok = false
+            }
+        }
+
+        let canvas = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 760))
+        canvas.layoutSubtreeIfNeeded()
+        let driver = Driver(canvas)
+        driver.move(250, 300)
+        driver.click(250, 300)
+
+        let before = DocumentView(canvas.currentDocument)
+        driver.move(before.atoms[0].point)
+        driver.keyDown(.space)
+        driver.keyDown(.letter("o"))
+        driver.keyUp(.space)
+        driver.press(.returnKey)
+
+        let after = DocumentView(canvas.currentDocument)
+        check(
+            after.atoms.count == before.atoms.count + 1,
+            "atoms \(after.atoms.count) expected \(before.atoms.count + 1)"
+        )
+        check(after.labels == ["O:1"], "labels \(after.labels) expected [O:1]")
+        print("SMOKE rollover: Space keyDown grows an O bond while Space is held")
         return ok
     }
 
@@ -406,13 +430,20 @@ private final class Driver {
     }
 
     func press(_ key: EditorKey) {
+        keyDown(key)
+        if case .space = key {
+            keyUp(key)
+        }
+    }
+
+    func keyDown(_ key: EditorKey) {
         guard let event = keyEvent(key) else { return }
         canvas.keyDown(with: event)
-        if case .space = key {
-            if let up = keyEvent(key, type: .keyUp) {
-                canvas.keyUp(with: up)
-            }
-        }
+    }
+
+    func keyUp(_ key: EditorKey) {
+        guard let event = keyEvent(key, type: .keyUp) else { return }
+        canvas.keyUp(with: event)
     }
 
     private func mouse(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {

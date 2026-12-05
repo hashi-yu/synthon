@@ -60,10 +60,13 @@ await move(330,330); await p.mouse.down(); await move(330+30*5.2,332,40); await 
 ok('drag lays a zigzag chain', s.atoms.length===16 && [...new Set(s.bonds.map(b=>b.len))].join()==='34', s.atoms.length);
 const chain = s.atoms.slice(10).sort((a,b)=>a.x-b.x);
 await click(chain[0].x,chain[0].y); ok('click on atom arms the pen', (await raw()).pen==='latch', null);
-await move(chain[0].x-40,chain[0].y+20,12); await p.mouse.down(); await p.mouse.up(); s = await raw(); ok('second click commits and stays armed', s.atoms.length===17 && s.pen==='latch', [s.atoms.length,s.pen]);
-{ const tip = s.atoms[16]; await move(tip.x-40,tip.y-20,12); await p.mouse.down(); await p.mouse.up(); s = await raw(); ok('third click adds the next bond', s.atoms.length===18 && s.pen==='latch', [s.atoms.length,s.pen]);
-  await p.mouse.down(); await p.mouse.up(); s = await raw(); ok('click without moving ends the pen', s.atoms.length===18 && s.pen===null, [s.atoms.length,s.pen]);
-  await undo(); s = await raw(); ok('each click is one undo step', s.atoms.length===17, s.atoms.length); }
+await move(chain[0].x-40,chain[0].y+20,12); await p.mouse.down(); await p.mouse.up(); s = await raw(); ok('tracing and clicking commits and exits the pen', s.atoms.length===17 && s.pen===null, [s.atoms.length,s.pen]);
+{ const tip = s.atoms[16];
+  await click(tip.x,tip.y); ok('clicking the new tip arms the pen again', (await raw()).pen==='latch', null);
+  await move(tip.x-40,tip.y-20,12); await p.keyboard.press('Enter'); s = await raw(); ok('tracing and pressing Enter commits and exits the pen', s.atoms.length===18 && s.pen===null, [s.atoms.length,s.pen]);
+  const tip2 = s.atoms[17];
+  await click(tip2.x,tip2.y); await p.mouse.down(); await p.mouse.up(); s = await raw(); ok('clicking without moving stops the latch cleanly', s.atoms.length===18 && s.pen===null, [s.atoms.length,s.pen]);
+  await undo(); s = await raw(); ok('one undo removes a committed latch stroke', s.atoms.length===17, s.atoms.length); }
 // C typing grammar
 const mid = chain[2];
 await move(mid.x,mid.y); await keys(['=','o','Enter']); s = await raw(); ok('=o adds a carbonyl', lab(s).includes('O:1') && s.bonds.filter(b=>b.order===2).length===4, lab(s));
@@ -100,15 +103,13 @@ ok('typed indole places the skeleton', s.atoms.length===n0+9 && lab(s)==='N:2', 
 // I stereo
 await clear(); await move(200,200); await keys(['6','6']); await p.mouse.down(); await p.mouse.up(); s = await raw();
 { const tp = s.atoms.reduce((a,b)=>a.y<b.y?a:b);
-  await move(tp.x,tp.y); await keys([' ','ArrowUp','o','h','Enter']); s = await raw(); let b = s.bonds[s.bonds.length-1];
-  ok('up arrow while growing makes a wedge from the origin', b.stereo==='wedge' && b.a===tp.id && lab(s)==='O:1', b);
+  await move(tp.x,tp.y); await keys([' ','ArrowUp','ArrowDown','o','h','Enter']); s = await raw(); let b = s.bonds[s.bonds.length-1];
+  ok('up and down arrows while growing leave the sprout plain', b.stereo===null && b.a===tp.id && lab(s)==='O:1', b);
   const o = s.atoms[s.atoms.length-1];
   await move(tp.x+(o.x-tp.x)*0.4, tp.y+(o.y-tp.y)*0.4); await keys(['ArrowDown']); s = await raw(); b = s.bonds[s.bonds.length-1];
-  ok('down arrow on a bond makes a hash', b.stereo==='hash' && b.a===tp.id, b);
-  await keys(['ArrowUp']); s = await raw(); b = s.bonds[s.bonds.length-1]; ok('up arrow on a bond makes a wedge', b.stereo==='wedge', b);
-  await keys(['ArrowUp']); s = await raw(); b = s.bonds[s.bonds.length-1]; ok('up arrow again clears it', b.stereo===null, b);
-  await move(tp.x+(o.x-tp.x)*0.6, tp.y+(o.y-tp.y)*0.6); await keys(['ArrowDown']); s = await raw(); b = s.bonds[s.bonds.length-1];
-  ok('narrow end follows the pointer', b.stereo==='hash' && b.a===o.id, b);
+  ok('down arrow on a hovered bond does nothing', b.stereo===null && b.a===tp.id, b);
+  await keys(['ArrowUp']); s = await raw(); b = s.bonds[s.bonds.length-1];
+  ok('up arrow on a hovered bond does nothing', b.stereo===null && b.a===tp.id, b);
   // J skeleton on an atom
   const bt = s.atoms.slice(0,6).reduce((a,b)=>a.y>b.y?a:b), n1 = s.atoms.length;
   await move(bt.x,bt.y); await keys([' ','p','y','Enter']); s = await raw();
@@ -141,13 +142,35 @@ await clear(); await move(200,300); await p.mouse.down(); await move(200+30*5.2,
   ok('shift-drag: bonds beyond keep their direction and length', near(AN(P(s1,3),P(s1,4)), AN(P(s0,3),P(s0,4)), 0.01) && Math.abs(D(P(s1,4),P(s1,5))-34)<0.01 && !same(s0,s1,5) && same(s0,s1,2), null);
   await undo();
   { const [x,y] = grabAt(s0,2,3); await move(x,y); await p.keyboard.down('Alt'); for (let i=0;i<4;i++) await p.keyboard.press('ArrowRight'); await p.keyboard.up('Alt'); }
-  s1 = await raw(); ok('option arrow turns the bond and keeps the direction beyond', near(AN(P(s1,2),P(s1,3)), AN(P(s0,2),P(s0,3))+4, 0.01) && near(AN(P(s1,3),P(s1,4)), AN(P(s0,3),P(s0,4)), 0.01), null);
+  s1 = await raw(); ok('option arrow on a downward bond keeps the direction beyond',
+    near(AN(P(s1,2),P(s1,3)), AN(P(s0,2),P(s0,3))-4, 0.01)
+      && near(AN(P(s1,3),P(s1,4)), AN(P(s0,3),P(s0,4)), 0.01)
+      && P(s1,3).px > P(s0,3).px,
+    [AN(P(s1,2),P(s1,3))-AN(P(s0,2),P(s0,3)), P(s1,3).px-P(s0,3).px]);
   await undo();
   { const [x,y] = grabAt(s0,2,3); await move(x+1,y); await move(x,y); for (let i=0;i<5;i++) await p.keyboard.press('ArrowRight'); }
-  s1 = await raw(); ok('right arrow turns the bond one degree per press', near(AN(P(s1,2),P(s1,3)), AN(P(s0,2),P(s0,3))+5, 0.01) && Math.abs(D(P(s1,2),P(s1,3))-34)<0.01, AN(P(s1,2),P(s1,3))-AN(P(s0,2),P(s0,3)));
+  s1 = await raw(); ok('right arrow turns a downward bond counterclockwise',
+    near(AN(P(s1,2),P(s1,3)), AN(P(s0,2),P(s0,3))-5, 0.01)
+      && P(s1,3).px > P(s0,3).px,
+    [AN(P(s1,2),P(s1,3))-AN(P(s0,2),P(s0,3)), P(s1,3).px-P(s0,3).px]);
   await p.keyboard.down('Shift'); for (let i=0;i<3;i++) await p.keyboard.press('ArrowRight'); await p.keyboard.up('Shift');
   s1 = await raw(); ok('shift arrow changes the length one point per press', Math.abs(D(P(s1,2),P(s1,3))-37)<0.01 && Math.abs(D(P(s1,3),P(s1,4))-34)<0.01, D(P(s1,2),P(s1,3)));
   await undo(); s1 = await raw(); ok('one undo restores all key nudges', [0,1,2,3,4,5].every(i=>same(s0,s1,i)), null);
+  { const [x,y] = grabAt(s0,1,2); await move(x+1,y); await move(x,y); for (let i=0;i<5;i++) await p.keyboard.press('ArrowRight'); }
+  s1 = await raw(); ok('right arrow turns an upward bond clockwise',
+    near(AN(P(s1,1),P(s1,2)), AN(P(s0,1),P(s0,2))+5, 0.01)
+      && P(s1,2).px > P(s0,2).px,
+    [AN(P(s1,1),P(s1,2))-AN(P(s0,1),P(s0,2)), P(s1,2).px-P(s0,2).px]);
+  await undo();
+  { const [x,y] = grabAt(s0,2,3); await move(x+1,y); await move(x,y);
+    const startA = AN(P(s0,2),P(s0,3)), dirs = [];
+    for (let step=0; step<4; step++) {
+      for (let i=0;i<10;i++) await p.keyboard.press('ArrowRight');
+      const st = await raw(); dirs.push(AN(P(st,2),P(st,3)));
+    }
+    ok('crossing horizontal in one nudge run stays monotonic',
+      dirs.every((v,i)=>near(v, startA-(i+1)*10, 0.01)), [startA, ...dirs]); }
+  await undo();
   { const [x,y] = grabAt(s0,4,5), a = AN(P(s0,4),P(s0,5))*Math.PI/180, nx = -Math.sin(a), ny = Math.cos(a);
     await move(x,y); await p.mouse.down(); await move(x+nx*13,y+ny*13,8); let mid = await raw(); await move(x+nx*2.2,y+ny*2.2,6); const held = await raw(); await p.mouse.up(); s1 = await raw();
     ok('a drag off the standard angle is not locked', mid.tune && mid.tune.onAngle===false, mid.tune);
@@ -190,6 +213,38 @@ await clear(); await move(200,200); await keys(['3','6']); await click(200,200);
   const second3 = s.atoms[s.atoms.length-1], kept3 = s.atoms.find(a=>a.id===first3.id);
   ok('off-axis first substituent still mirrors with nothing moved', a3===-120 && ang(top3,second3)===-60 && kept3.x===first3.x && kept3.y===first3.y, [a3,ang(top3,second3),kept3,first3]);
 }
+// N downward sprout turn follows the screen direction
+await clear(); await move(200,200); await keys(['6']); await click(200,200); s = await raw();
+{ const bottom = s.atoms.reduce((a,b)=>a.y>b.y?a:b);
+  await move(bottom.x,bottom.y); await keys([' ','ArrowRight','Enter']); s = await raw();
+  const added = s.atoms[s.atoms.length-1];
+  ok('downward Space then ArrowRight moves the sprout rightward', ang(bottom, added)===60 && added.x>bottom.x, [ang(bottom,added), bottom, added]); }
+// O zero-bond latch and typed follow-up
+await clear(); await move(200,200); await keys(['1']); await click(200,200); s = await raw();
+const latch0 = s.atoms[0];
+await click(latch0.x,latch0.y); s = await raw();
+ok('0-bond latch arms the pen before Enter', s.pen==='latch', s.pen);
+await keys(['Enter']); s = await raw();
+ok('0-bond latch then Enter exits the pen without adding atoms', s.atoms.length===2 && s.pen===null, [s.atoms.length,s.pen]);
+await clear(); await move(300,300); await keys(['1']); await click(300,300); s = await raw();
+const latchOrigin = s.atoms[0];
+await click(latchOrigin.x,latchOrigin.y);
+await move(latchOrigin.x-24,latchOrigin.y+24,12); await keys(['Enter']); s = await raw();
+const tracedTip = s.atoms[s.atoms.length-1];
+const hoverOnTip = s.hover==='atom' && Math.hypot(s.pointer.x-tracedTip.px,s.pointer.y-tracedTip.py)<=11;
+await keys(['n','Enter']); s = await raw();
+ok('a committed traced latch updates hover and a typed letter relabels the tip', s.pen===null && s.atoms.length===3 && hoverOnTip && s.atoms[s.atoms.length-1].label==='N', [s.pen,s.atoms.length,hoverOnTip,s.atoms.map(a=>a.label)]);
+// P downward two-Space chain turns visually left
+{ const arc = [];
+  for (let turns=0; turns<3; turns++) {
+    await clear(); await move(200,200); await keys(['6']); await click(200,200); s = await raw();
+    const b2 = s.atoms.reduce((a,b)=>a.y>b.y?a:b);
+    await move(b2.x,b2.y); await keys([' ',' ']);
+    for (let i=0;i<turns;i++) await p.keyboard.press('ArrowLeft');
+    await keys(['Enter']); s = await raw();
+    arc.push(ang(s.atoms[s.atoms.length-2], s.atoms[s.atoms.length-1]));
+  }
+  ok('downward two-Space chain turns left through 30, 90, and 150', arc.join()==='30,90,150', arc); }
 } catch (e) { res.push('FAIL threw ' + String(e)); }
 res.push('errors ' + JSON.stringify(errs));
 await p.shot({type:"jpeg",maxEdge:960,quality:80});

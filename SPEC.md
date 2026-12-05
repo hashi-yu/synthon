@@ -25,20 +25,18 @@ Synthon is a macOS-only native chemical structure editor: Swift 5.10, AppKit, Co
 | Anywhere | `3` `4` `5` `7` `8` | Set a saturated ring of that size. The setting stays until changed. |
 | Anywhere | `6` | Set cyclohexane. Pressing `6` again switches between cyclohexane and benzene. |
 | Atom | Drag | Pull bonds along the rail directions. Moving back removes them. Reaching another atom bonds to it. |
-| Atom | Click, move, click | The same as a drag without holding the button. Each click commits and continues from the new end. A click without movement, or `Esc`, stops. |
+| Atom | Click, move, click | The same as a drag without holding the button. A click or `Return` commits and ends the pen. A click without movement, or `Esc`, stops. |
 | Atom | Letters, `Return` | Replace the atom: `n`, `o`, `ome`, `cooh`. |
 | Atom | `Space`, optional letters, `Return` | Grow one single bond per `Space`. The letters label the last atom: `␣ome`, `␣␣oh`. |
 | Atom | `=` or `#` in place of `Space` | Grow a double or triple bond: `=o`, `␣#n`. |
-| Atom, while growing | `←` `→` | Turn the last bond to the next open direction, counterclockwise or clockwise. |
-| Atom, while growing | `↑` `↓` | Make the last bond a wedge or a hash. The same key again clears it. |
+| Atom, while growing | `←` `→` | Turn the last bond to the next open direction in the screen direction of the arrow. |
 | Atom, while growing | `Delete` (Backspace) | Remove the last letter, then the last bond. |
 | Atom | `Space`, a skeleton name, `Return` | Attach the skeleton by one bond. `Tab` changes which skeleton atom is attached. |
 | Atom | A skeleton name, `Return` | Make the atom one of the skeleton's atoms. `Tab` changes which one. |
 | Bond | Click | Cycle single, double, triple. |
-| Bond | `↑` `↓` | Make the bond a wedge or a hash. The narrow end is the end nearer the pointer. |
 | Bond | Drag | Adjust the bond. The end nearer the pointer follows it, so both the angle and the length change. Everything beyond that end turns with the bond. |
 | Bond | `Shift`-drag | The same, but everything beyond keeps its own direction and only shifts. |
-| Bond | `←` `→` | Turn the bond by 1°. With `Option`, keep the direction beyond. |
+| Bond | `←` `→` | Turn the bond by 1° in the screen direction of the arrow. With `Option`, keep the direction beyond. |
 | Bond | `Shift`+`←` `→` | Change the bond length by 1 pt. |
 | Inside a ring | Click | Add or remove the alternating double bonds. |
 | Atom or bond | `Delete` (Backspace or Forward Delete), with nothing typed | Erase it. |
@@ -88,7 +86,7 @@ A label is a list of tokens, such as `O` `Me`, or `C` `O` `2` `Et`. The tokenize
 ## Canvas controls
 
 - Scroll wheel: zoom at the pointer.
-- Middle-drag, or hold `Space` and drag: pan. A `Space` tap that starts or extends a bond on an atom is not a pan. Key repeat of `Space` is ignored.
+- Middle-drag: pan. Key repeat of `Space` is ignored.
 - `Command`+`C`: copy PDF, SVG, PNG, and text. `Command`+`S`: export SVG.
 
 ## Reactions and layout
@@ -109,7 +107,7 @@ These three must be drawable by hand without a wrong result.
 
 1. N-Boc-4-methoxyindole: type `indole`, click; on C4 type `␣ome`; on N type `␣boc`.
 2. Heptan-3-one: drag a seven-carbon chain; on C3 type `=o`.
-3. trans-4-Aminocyclohexanol with stereo bonds: press `6`, click; on C1 type `␣` `↑` `oh`; on C4 type `␣` `↓` `nh2`.
+3. 4-Aminocyclohexanol: press `6`, click; on C1 type `␣` `oh`; on C4 type `␣` `nh2`. Stereo bonds are currently unassigned.
 
 ## Verification
 
