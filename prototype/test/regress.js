@@ -49,6 +49,7 @@ const ok = (name, cond, got) => {
   const pass = cond && !thrown.length;
   res.push((pass ? 'PASS ' : 'FAIL ') + name + (pass ? '' : ' got ' + JSON.stringify(thrown.length ? { got, thrown } : got)));
 };
+const inked = () => p.evaluate(() => { const c = document.getElementById('cv'), d = c.getContext('2d').getImageData(0,0,c.width,c.height).data; let n = 0; for (let i=3;i<d.length;i+=4) if (d[i]) n++; return n; });
 let s;
 try {
 // A0 placement setting
@@ -356,6 +357,55 @@ ok('click focus: Esc removes the focus', s.caret===null, s.caret);
   await click(g1.x,g1.y); s = await raw(); const c0 = s.caret;
   await move((g0.px+g1.px)/2,(g0.py+g1.py)/2); await keys(['Delete']); s = await raw();
   ok('a bond Delete that prunes the caret atom moves the caret to the surviving neighbor', c0===g1.id && !s.atoms.some(a=>a.id===g1.id) && s.caret===g0.id, [c0,g1.id,s.caret,g0.id,s.atoms.length]); }
+
+{ await clear(); await move(200,200); await keys(['6']); await click(200,200); await click(200,166); s = await raw(); const c0 = s.caret, n0 = s.atoms.length;
+  await move(200,200); s = await raw(); const hv0 = s.hover;
+  await keys(['Delete']); s = await raw(); const ink = await inked();
+  ok('Delete on the caret atom of the hovered ring paints at once and drops the ring as hover target', c0!=null && hv0==='ring' && s.atoms.length===n0-1 && s.rings.length===0 && s.hover!=='ring' && ink>0, [c0,hv0,s.atoms.length,s.rings,s.hover,ink]);
+  await keys(['1']); }
+
+{ const g0 = await placeBond(); s = await raw(); const g1 = s.atoms[1];
+  await move((g0.px+g1.px)/2,(g0.py+g1.py)/2); await p.mouse.down(); await keys(['Delete']); await p.mouse.up(); s = await raw();
+  ok('Delete during a press on a bond erases it and the release changes nothing', s.atoms.length===0 && s.bonds.length===0, [s.atoms.length,s.bonds.length]); }
+
+{ const g0 = await placeBond(); s = await raw(); const g1 = s.atoms[1];
+  await click(g0.x,g0.y); await keys(['6']);
+  const len = Math.hypot(g1.px-g0.px,g1.py-g0.py), nx = -(g1.py-g0.py)/len, ny = (g1.px-g0.px)/len;
+  await move((g0.px+g1.px)/2+nx*20,(g0.py+g1.py)/2+ny*20); s = await raw(); const hv = s.hover;
+  await p.mouse.down(); await keys(['Delete']); await p.mouse.up(); s = await raw();
+  ok('a ring stamp pressed before Delete erased its bond places nothing on release', hv==='stamp:fused' && s.atoms.length===0 && s.bonds.length===0, [hv,s.atoms.length,s.bonds.length]);
+  await keys(['1']); }
+
+{ const g0 = await placeBond(); s = await raw(); const g1 = s.atoms[1], before = shape(s);
+  const x = (g0.px+g1.px)/2, y = (g0.py+g1.py)/2;
+  await move(x,y); await p.mouse.down(); await move(x+12,y+20,6); s = await raw(); const moved = shape(s);
+  await keys(['Delete']); await move(x+40,y+30,4); await p.mouse.up(); s = await raw(); const left = s.atoms.length;
+  await undo(); s = await raw(); const u1 = shape(s);
+  await undo(); s = await raw(); const u2 = shape(s);
+  ok('Delete during a bond adjustment ends it, erases the bond, and undo steps back through both', moved!==before && left===0 && u1===moved && u2===before, [before,moved,left,u1,u2]); }
+
+{ const g0 = await placeBond(); s = await raw(); const before = shape(s);
+  await move(g0.x,g0.y); await p.keyboard.down('Meta'); await p.mouse.down(); await p.keyboard.up('Meta');
+  await move(g0.x+30,g0.y+20,6); s = await raw(); const moved = shape(s);
+  await keys(['Delete']); await move(g0.x+60,g0.y+40,4); await p.mouse.up(); s = await raw(); const left = s.atoms.length;
+  await undo(); s = await raw(); const u1 = shape(s);
+  await undo(); s = await raw(); const u2 = shape(s);
+  ok('Delete during a molecule move ends it, erases the atom, and undo steps back through both', moved!==before && left===0 && u1===moved && u2===before, [before,moved,left,u1,u2]); }
+
+{ const g0 = await placeBond();
+  await move(g0.x,g0.y); await p.keyboard.down('Meta'); await p.mouse.down(); await p.keyboard.up('Meta');
+  await undo(); await move(g0.x+40,g0.y+30,6); await p.mouse.up(); s = await raw();
+  ok('undo during a held molecule move takes back the placement and leaves nothing to move', s.atoms.length===0 && s.bonds.length===0, [s.atoms.length,s.bonds.length]); }
+
+{ const g0 = await placeBond(); s = await raw();
+  await move(g0.x,g0.y); await p.keyboard.down('Alt'); await p.mouse.down(); await move(g0.x+60,g0.y+50,6); await p.keyboard.up('Alt'); s = await raw(); const copied = s.atoms.length;
+  await keys(['Escape']); s = await raw(); const ink = await inked(); await p.mouse.up();
+  ok('Escape on a held molecule copy removes the copy and repaints', copied===4 && s.atoms.length===2 && ink>0, [copied,s.atoms.length,ink]); }
+
+{ await clear(); await keys(['1']); await move(200,300); await p.mouse.down(); await move(200+30*5.2,302,30); s = await raw(); const out = s.atoms.length;
+  await move(200+30*2.2,302,20); s = await raw(); const back = s.atoms.length; await p.mouse.up(); s = await raw();
+  const ink = await inked();
+  ok('a drag that backs up over its own atoms keeps only the bonds it ends on', out>back && s.atoms.length===back && s.bonds.length===back-1 && ink>0, [out,back,s.atoms.length,s.bonds.length,ink]); }
 
 { const g0 = await placeBond(); s = await raw();
   await click(g0.x,g0.y); await keys([' ','Enter']); s = await raw(); const tip = s.caret;

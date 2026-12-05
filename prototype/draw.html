@@ -115,19 +115,30 @@
   const prune = () => {
     doc.atoms = doc.atoms.filter(a => a.label || bondsOf(a.id).length > 0); version++;
   };
-  // Every erase goes through here. When it takes the caret atom, the caret
-  // moves to a former neighbor that survives, or else goes away.
+  // Every erase goes through here. A drag in progress ends first, as on release.
   function erase(remove) {
     const nbs = caretLive() ? neighbors(caret).map(n => n.id) : [];
-    pushUndo(); remove(); prune();
-    if (caret != null && !A(caret)) caret = nbs.find(id => A(id)) ?? null;
+    endDrag(); pushUndo(); remove(); prune(); settle(nbs);
+  }
+  // Every edit that takes atoms or bonds away ends in settle, before the next
+  // paint, so nothing still points at them. The caret moves to the first of
+  // `heirs` that survives, or else goes away.
+  function settle(heirs = []) {
+    if (caret != null && !A(caret)) caret = heirs.find(id => A(id)) ?? null;
+    hover = pointer.x > -900 ? hit(pointer) : { kind: 'none' };
+    press = null; nudge = null;
+  }
+  function endDrag() {
+    const d = grab || tune;
+    if (d && d.moved) history.push(d.snap);
+    grab = null; tune = null;
   }
   const snapshot = () => JSON.stringify(doc);
-  const restore = s => { doc = JSON.parse(s); version++; if (caret != null && !A(caret)) caret = null; };
+  const restore = s => { doc = JSON.parse(s); version++; settle(); };
   const pushUndo = () => history.push(snapshot());
   const undo = () => {
     if (pen) { penCancel(); return; }
-    nudge = null;
+    endDrag();
     if (history.length) { restore(history.pop()); typing = null; }
   };
 
@@ -936,8 +947,7 @@
   });
   cv.addEventListener('pointerup', e => {
     const p = pos(e); pointer = p;
-    if (grab) { if (grab.moved) history.push(grab.snap); grab = null; hover = hit(p); draw(); return; }
-    if (tune) { if (tune.moved) history.push(tune.snap); tune = null; press = null; hover = hit(p); draw(); return; }
+    if (grab || tune) { endDrag(); press = null; hover = hit(p); draw(); return; }
     if (e.button !== 0) return;
     if (pen) {
       if (pen.moved < 4 && pen.steps.length === 0 && pen.created.size === 0) {
@@ -1004,7 +1014,7 @@
     if ((e.metaKey || e.ctrlKey) && e.code === 'KeyZ') {
       e.preventDefault();
       if (typing) { stepBack(); hover = hit(pointer); draw(); return; }
-      typing = null; word = null; undo(); hover = hit(pointer); draw(); return;
+      typing = null; word = null; undo(); draw(); return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.code === 'Escape' && typing && typing.segs.length) { if (!runCore(tipText())) typing.cur = -1; draw(); return; }
@@ -1042,7 +1052,7 @@
         if (!typing.text && !typing.segs.length) typing = null;
       }
       else if (word) { word.text = word.text.slice(0, -1); if (!word.text) word = null; }
-      else if (pen) { penCancel(); hover = hit(pointer); }
+      else if (pen) penCancel();
       else if (hover.kind === 'bond') { const id = hover.bond.id; erase(() => removeBond(id)); }
       else if (caretLive()) erase(() => removeAtom(caret));
       else if (hover.kind === 'atom') { const id = hover.atom.id; erase(() => removeAtom(id)); }
