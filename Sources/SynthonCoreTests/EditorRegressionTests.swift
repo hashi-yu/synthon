@@ -371,8 +371,8 @@ private final class Sequence {
             s = dragRing([.option])
             report.verify(
                 "alt-drag from inside a ring duplicates the ring",
-                s.atoms.count == 12 && s.bonds.count == 12 && s.rings == [6, 6] && s.rawCaret == nil,
-                "\(s.atoms.count) \(s.bonds.count) \(s.rings) \(String(describing: s.rawCaret))"
+                s.atoms.count == 12 && s.bonds.count == 12 && s.rings == [6, 6] && s.caret == nil,
+                "\(s.atoms.count) \(s.bonds.count) \(s.rings) \(String(describing: s.caret))"
             )
             s = dragRing([.command])
             let meanX = s.atoms.map(\.point.x).reduce(0, +) / Double(max(s.atoms.count, 1))
@@ -380,8 +380,8 @@ private final class Sequence {
             report.verify(
                 "cmd-drag from inside a ring moves the ring",
                 s.atoms.count == 6 && s.bonds.count == 6 && abs(meanX - 320) < 1 && abs(meanY - 230) < 1
-                    && s.rawCaret == nil,
-                "\(s.atoms.count) \(s.bonds.count) \(meanX) \(meanY) \(String(describing: s.rawCaret))"
+                    && s.caret == nil,
+                "\(s.atoms.count) \(s.bonds.count) \(meanX) \(meanY) \(String(describing: s.caret))"
             )
         }
 
@@ -1114,14 +1114,14 @@ private final class Sequence {
             editor.move(g0.point.x, g0.point.y)
             editor.keys([" ", "Enter"])
             editor.click(g1.point.x, g1.point.y)
-            let c0 = editor.snapshot.rawCaret
+            let c0 = editor.snapshot.caret
             editor.move((g0.point.x + g1.point.x) / 2, (g0.point.y + g1.point.y) / 2)
             editor.keys(["Delete"])
             s = editor.snapshot
             report.verify(
                 "a bond Delete that prunes the caret atom moves the caret to the surviving neighbor",
-                c0 == g1.id && !s.atoms.contains { $0.id == g1.id } && s.rawCaret == g0.id,
-                "\(String(describing: c0)) \(g1.id) \(String(describing: s.rawCaret)) \(g0.id) \(s.atoms.count)"
+                c0 == g1.id && !s.atoms.contains { $0.id == g1.id } && s.caret == g0.id,
+                "\(String(describing: c0)) \(g1.id) \(String(describing: s.caret)) \(g0.id) \(s.atoms.count)"
             )
         }
 
@@ -1132,16 +1132,16 @@ private final class Sequence {
             editor.click(g0.point.x, g0.point.y)
             editor.keys([" ", "Enter"])
             s = editor.snapshot
-            let tip = s.rawCaret
+            let tip = s.caret
             editor.undo()
             s = editor.snapshot
-            let dropped = s.rawCaret
+            let dropped = s.caret
             editor.click(440, 230)
             s = editor.snapshot
             report.verify(
                 "undo drops the caret when its atom is gone",
-                tip != nil && dropped == nil && s.rawCaret == nil,
-                "\(String(describing: tip)) \(String(describing: dropped)) \(String(describing: s.rawCaret))"
+                tip != nil && dropped == nil && s.caret == nil,
+                "\(String(describing: tip)) \(String(describing: dropped)) \(String(describing: s.caret))"
             )
         }
 
@@ -1537,10 +1537,10 @@ private final class Sequence {
             editor.keys(["ArrowLeft", "ArrowUp"])
             s = editor.snapshot
             let onStart = s.grow == -1
-            var stayed = s.rawCaret == g0.id
+            var stayed = s.caret == g0.id
             for key in ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "ArrowRight", "ArrowLeft"] {
                 editor.keys([key])
-                stayed = stayed && editor.snapshot.rawCaret == g0.id
+                stayed = stayed && editor.snapshot.caret == g0.id
             }
             s = editor.snapshot
             report.verify(
@@ -2063,10 +2063,8 @@ private struct Snapshot {
     var bonds: [BondView]
     /// Ring sizes in the prototype's discovery order.
     var rings: [Int]
-    /// The caret only while its atom exists, as the prototype reports it.
-    var caret: AtomID?
     /// The caret id as stored, even when its atom is gone.
-    var rawCaret: AtomID?
+    var caret: AtomID?
     var typing: String?
     var typed: String?
     var grow: Int?
@@ -2165,8 +2163,7 @@ private final class EditorDriver {
             atoms: atoms,
             bonds: bonds,
             rings: rings,
-            caret: liveCaret,
-            rawCaret: state.caret,
+            caret: state.caret,
             typing: typingText,
             typed: typedText,
             grow: grow,
@@ -2182,10 +2179,6 @@ private final class EditorDriver {
         )
     }
 
-    var liveCaret: AtomID? {
-        guard let caret = state.caret else { return nil }
-        return state.document.molecule(containing: caret)?.atom(caret) == nil ? nil : caret
-    }
 
     var typingText: String? {
         guard case .typing(let typing) = state.mode else { return nil }
