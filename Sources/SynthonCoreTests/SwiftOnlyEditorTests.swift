@@ -247,6 +247,75 @@ final class SwiftOnlyEditorChecks {
                 }
             }
         }
+        // A press 4 pt off the first bond of a chain, inside the molecule's box.
+        // A 4.5 pt step keeps it a press but leaves the bond's 6 pt zone, so with
+        // Shift the handle shows and hits there. A further drag adjusts the bond.
+        // Keys during the press or the adjustment still act on the pressed bond.
+        for shiftAtPress in [true, false] {
+            let when = shiftAtPress ? "Shift held from the press" : "Shift pressed after the press began"
+            report.run("Delete during a press on a bond erases that bond with \(when)") {
+                var run = Drive()
+                let before = try run.shiftPress(shiftAtPress: shiftAtPress)
+                run.send(.key(.forwardDelete, modifiers: [.shift]))
+                try run.expectPressedBondErased(self.report, undoBefore: before, steps: 1)
+            }
+            report.run("Delete during a bond adjustment erases the adjusted bond with \(when)") {
+                var run = Drive()
+                let before = try run.shiftAdjust(shiftAtPress: shiftAtPress, self.report)
+                try self.report.check(run.state.caret != nil, "the chain leaves a caret on its tip")
+                run.send(.key(.forwardDelete, modifiers: [.shift]))
+                try run.expectPressedBondErased(self.report, undoBefore: before, steps: 2)
+            }
+        }
+        report.run("Delete during a Shift bond adjustment with no caret erases the adjusted bond") {
+            var run = Drive()
+            run.drawChain()
+            run.keys([.escape])
+            try self.report.check(run.state.caret == nil, "Esc drops the caret")
+            let before = try run.shiftAdjust(shiftAtPress: true, self.report, drawn: true)
+            run.send(.key(.forwardDelete, modifiers: [.shift]))
+            try run.expectPressedBondErased(self.report, undoBefore: before, steps: 2)
+        }
+        for (key, sign) in [(EditorKey.period, -1.0), (.comma, 1.0)] {
+            report.run("\(key) turns the bond adjusted after Shift showed the handle") {
+                var run = Drive()
+                _ = try run.shiftAdjust(shiftAtPress: true, self.report)
+                let start = try run.adjustedBond()
+                run.send(.modifiers([]))
+                run.keys([key, key])
+                let end = try run.adjustedBond()
+                try self.report.close(end.length, start.length, accuracy: 0.05, "length")
+                try self.report.close((end.angle - start.angle) * sign, 2, accuracy: 0.2, "turn in degrees")
+            }
+        }
+        report.run("Shift+. lengthens the bond adjusted after Shift showed the handle") {
+            var run = Drive()
+            _ = try run.shiftAdjust(shiftAtPress: true, self.report)
+            let start = try run.adjustedBond()
+            run.send(.key(.period, modifiers: [.shift]))
+            run.send(.key(.period, modifiers: [.shift]))
+            let end = try run.adjustedBond()
+            try self.report.close(end.length - start.length, 2, accuracy: 0.2, "length change")
+            try self.report.close(end.angle, start.angle, accuracy: 0.05, "angle")
+        }
+        // The canvas sees no pointer moves while its window is not key, so a
+        // Command press can land away from the last hover. Shift showed the
+        // handle there; the press starts a move on the atom under the pointer.
+        report.run("Delete during a move pressed away from a handle hover keeps the move") {
+            var run = Drive()
+            run.click(200, 200)
+            run.keys([.escape])
+            let frame = DocumentEngine.reactionHandleFrame(for: run.state.document.molecules[0])
+            run.send(.pointerMove(point: Point2D(x: frame.midX, y: frame.midY), modifiers: [.shift]))
+            guard let atom = run.point(0) else { throw CheckFailure("no atom") }
+            run.send(.pointerDown(point: atom, button: .left, modifiers: [.command]))
+            try self.report.equal(run.modeName, "grabbing", "the press starts a move")
+            let undoBefore = run.state.undoStack.count
+            run.send(.key(.forwardDelete, modifiers: []))
+            try self.report.equal(run.modeName, "grabbing", "the move goes on")
+            try self.report.equal(run.atomCount, 2, "atoms")
+            try self.report.equal(run.state.undoStack.count, undoBefore, "undo depth")
+        }
         return report.finish()
     }
 
@@ -304,6 +373,77 @@ private struct Drive {
             return Point2D(x: -999, y: -999)
         }
         return Point2D(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+    }
+
+    static let pressPoint = Point2D(x: 209.35307436087194, y: 207.9)
+    static let stepPoint = Point2D(x: pressPoint.x, y: pressPoint.y + 4.5)
+    static let dragPoint = Point2D(x: pressPoint.x, y: pressPoint.y + 31.5)
+
+    /// A zigzag chain dragged from 200,200 to 320,200 in 4 pt steps.
+    mutating func drawChain() {
+        press(200, 200)
+        for step in 1...30 { move(200 + Double(step) * 4, 200) }
+        release(320, 200)
+    }
+
+    func pointerMove(_ point: Point2D, shift: Bool) -> EditorEvent {
+        .pointerMove(point: point, modifiers: shift ? [.shift] : [])
+    }
+
+    /// Draws the chain, presses its first bond and steps 4.5 pt, with Shift
+    /// either held from the press or pressed after the step. Returns the
+    /// undo depth before the press.
+    mutating func shiftPress(shiftAtPress: Bool, drawn: Bool = false) throws -> Int {
+        if !drawn { drawChain() }
+        let undoBefore = state.undoStack.count
+        let modifiers: EditorModifiers = shiftAtPress ? [.shift] : []
+        send(.pointerMove(point: Self.pressPoint, modifiers: modifiers))
+        send(.pointerDown(point: Self.pressPoint, button: .left, modifiers: modifiers))
+        send(pointerMove(Self.stepPoint, shift: shiftAtPress))
+        if !shiftAtPress { send(.modifiers([.shift])) }
+        guard modeName == "pressing" else { throw CheckFailure("the step ended the press: \(modeName)") }
+        guard case .reactionHandle = Editor.hit(state, at: Self.stepPoint, zoom: 1) else {
+            throw CheckFailure("the step is not over the handle")
+        }
+        return undoBefore
+    }
+
+    /// The same press, then a drag that turns it into a bond adjustment.
+    mutating func shiftAdjust(shiftAtPress: Bool, _ report: TestReporter, drawn: Bool = false) throws -> Int {
+        let undoBefore = try shiftPress(shiftAtPress: shiftAtPress, drawn: drawn)
+        send(pointerMove(Self.dragPoint, shift: true))
+        try report.equal(modeName, "tuning", "the drag adjusts the bond")
+        return undoBefore
+    }
+
+    func atom(near x: Double, _ y: Double) -> Bool {
+        state.document.molecules.contains { molecule in
+            molecule.atoms.contains { molecule.worldPosition(of: $0).distance(to: Point2D(x: x, y: y)) < 4 }
+        }
+    }
+
+    /// The pressed bond runs from the chain's start atom to the atom near
+    /// 231,218. Erasing it prunes the start atom and keeps the tip.
+    func expectPressedBondErased(_ report: TestReporter, undoBefore: Int, steps: Int) throws {
+        try report.equal(modeName, "idle", "Delete ends the press or adjustment")
+        try report.equal(atomCount, 4, "atoms")
+        try report.equal(state.document.molecules.flatMap(\.bonds).count, 3, "bonds")
+        try report.check(atom(near: 325, 200), "the caret tip at 325,200 stays")
+        try report.check(atom(near: 231, 218), "the far end of the pressed bond stays")
+        try report.check(!atom(near: 200, 200) && !atom(near: 198, 232), "the pressed bond's start atom is gone")
+        try report.equal(state.undoStack.count, undoBefore + steps, "undo depth")
+    }
+
+    /// The length and angle in degrees of the bond from the atom near
+    /// 231,218 to the start atom the adjustment moves.
+    func adjustedBond() throws -> (length: Double, angle: Double) {
+        let points = state.document.molecules.flatMap { molecule in molecule.atoms.map { molecule.worldPosition(of: $0) } }
+        guard let pivot = points.first(where: { $0.distance(to: Point2D(x: 231, y: 218)) < 4 }),
+              let moved = points.first(where: { $0.x < 215 }) else {
+            throw CheckFailure("no adjusted bond")
+        }
+        let length = moved.distance(to: pivot)
+        return (length, atan2(moved.y - pivot.y, moved.x - pivot.x) * 180 / .pi)
     }
 
     /// The centre of the first molecule's reaction handle.
