@@ -222,6 +222,16 @@ final class SwiftOnlyEditorChecks {
             run.send(.modifiers([.shift]))
             try self.report.check(run.hitAtHandle != "reactionHandle", "hit \(run.hitAtHandle)")
         }
+        report.run("Shift shows and hits the handle during a plain press") {
+            var run = Drive()
+            run.click(200, 200)
+            let handle = run.handleCenter
+            run.press(handle.x, handle.y)
+            run.send(.modifiers([.shift]))
+            try self.report.equal(run.modeName, "pressing", "plain press")
+            try self.report.check(run.state.reactionHandleVisible, "visible during press")
+            try self.report.equal(run.hitAtHandle, "reactionHandle", "click target")
+        }
         for input in ["typing", "naming"] {
             for key in [EditorKey.escape, .backspace, .forwardDelete] {
                 for placement in [1, 6] {
