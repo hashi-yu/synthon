@@ -2245,6 +2245,184 @@ private final class Sequence {
                 "\(ringAtom) \(n.id)"
             )
         }
+        // ---- A held gesture and typed input stay live together
+        do {
+            let g0 = placeBond()
+            editor.move(g0.point.x, g0.point.y)
+            editor.down(g0.point.x, g0.point.y, modifiers: [.command])
+            editor.move(g0.point.x - 14, g0.point.y + 22)
+            s = editor.snapshot
+            let moved = s.atoms.first { $0.id == g0.id }!
+            editor.keys(["n"])
+            s = editor.snapshot
+            let typed = s.typed
+            let atKey = s.atoms.first { $0.id == g0.id }!
+            editor.move(g0.point.x - 24, g0.point.y + 30)
+            s = editor.snapshot
+            let followed = s.atoms.first { $0.id == g0.id }!
+            editor.up(g0.point.x - 24, g0.point.y + 30)
+            s = editor.snapshot
+            let released = s.atoms.first { $0.id == g0.id }!
+            editor.keys(["Enter"])
+            s = editor.snapshot
+            let named = s.atoms.first { $0.id == g0.id }!
+            editor.undo()
+            s = editor.snapshot
+            let undo1 = s.atoms.first { $0.id == g0.id }!
+            editor.undo()
+            s = editor.snapshot
+            let undo2 = s.atoms.first { $0.id == g0.id }
+            report.verify(
+                "a letter during a held move keeps the move and its undo step",
+                typed == "n"
+                    && tick(atKey.point.x) == tick(moved.point.x) && tick(atKey.point.y) == tick(moved.point.y)
+                    && tick(followed.point.x) == tick(g0.point.x) - 24 && tick(followed.point.y) == tick(g0.point.y) + 30
+                    && tick(released.point.x) == tick(followed.point.x) && tick(released.point.y) == tick(followed.point.y)
+                    && named.label == "N" && undo1.label == "C"
+                    && tick(undo1.point.x) == tick(followed.point.x) && tick(undo1.point.y) == tick(followed.point.y)
+                    && undo2.map { tick($0.point.x) == tick(g0.point.x) && tick($0.point.y) == tick(g0.point.y) } == true,
+                "\(String(describing: typed)) \(moved.point) \(atKey.point) \(followed.point) \(released.point) \(named.label) \(undo1.point) \(String(describing: undo2?.point))"
+            )
+        }
+        do {
+            let g0 = placeBond()
+            editor.move(g0.point.x, g0.point.y)
+            editor.down(g0.point.x, g0.point.y, modifiers: [.option])
+            editor.move(g0.point.x - 14, g0.point.y + 22)
+            s = editor.snapshot
+            let copy = s.atoms.first {
+                $0.id != g0.id && tick($0.point.x) == tick(g0.point.x) - 14 && tick($0.point.y) == tick(g0.point.y) + 22
+            }!
+            editor.keys([" "])
+            s = editor.snapshot
+            let typed = s.typed
+            let atKey = s.atoms.count
+            editor.move(g0.point.x - 24, g0.point.y + 30)
+            s = editor.snapshot
+            let copied = s.atoms.first { $0.id == copy.id }!
+            editor.up(g0.point.x - 24, g0.point.y + 30)
+            s = editor.snapshot
+            let afterRelease = s.atoms.count
+            editor.keys(["Enter"])
+            s = editor.snapshot
+            let afterReturn = s.atoms.count
+            editor.undo()
+            s = editor.snapshot
+            let afterUndo1 = s.atoms.count
+            editor.undo()
+            s = editor.snapshot
+            let afterUndo2 = s.atoms.count
+            editor.undo()
+            s = editor.snapshot
+            let afterUndo3 = s.atoms.count
+            report.verify(
+                "a bond symbol during a held copy keeps the copy and grows a bond",
+                typed == "␣" && atKey == 4
+                    && tick(copied.point.x) == tick(g0.point.x) - 24 && tick(copied.point.y) == tick(g0.point.y) + 30
+                    && afterRelease == 4 && afterReturn == 5
+                    && afterUndo1 == 4 && afterUndo2 == 2 && afterUndo3 == 0,
+                "\(String(describing: typed)) \(atKey) \(copied.point) \(afterRelease) \(afterReturn) \(afterUndo1) \(afterUndo2) \(afterUndo3)"
+            )
+        }
+        do {
+            _ = placeBond()
+            s = editor.snapshot
+            let bond = s.bonds[0]
+            let a = s.atoms.first { $0.id == bond.a }!
+            let b = s.atoms.first { $0.id == bond.b }!
+            let mid = Point2D(x: (a.point.x + b.point.x) / 2, y: (a.point.y + b.point.y) / 2)
+            editor.move(mid.x, mid.y)
+            editor.down(mid.x, mid.y)
+            editor.move(mid.x - 14, mid.y + 22)
+            s = editor.snapshot
+            let moved = s.atoms.first { $0.id == bond.a }!
+            editor.keys(["n"])
+            s = editor.snapshot
+            let naming: String? = {
+                if case .naming(let naming) = editor.state.mode { return naming.text }
+                return nil
+            }()
+            let typed = s.typed
+            let atKey = s.atoms.first { $0.id == bond.a }!
+            editor.move(mid.x - 24, mid.y + 30)
+            s = editor.snapshot
+            let followed = s.atoms.first { $0.id == bond.a }!
+            editor.up(mid.x - 24, mid.y + 30)
+            editor.undo()
+            s = editor.snapshot
+            let u1 = s.atoms.first { $0.id == bond.a }
+            let n1 = s.atoms.count
+            editor.undo()
+            s = editor.snapshot
+            let n2 = s.atoms.count
+            report.verify(
+                "a letter during a held bond adjustment keeps the adjustment",
+                naming == "n" && typed == nil
+                    && tick(atKey.point.x) == tick(moved.point.x) && tick(atKey.point.y) == tick(moved.point.y)
+                    && (tick(followed.point.x) != tick(moved.point.x) || tick(followed.point.y) != tick(moved.point.y))
+                    && u1.map { tick($0.point.x) == tick(a.point.x) && tick($0.point.y) == tick(a.point.y) } == true
+                    && n1 == 2 && n2 == 0,
+                "\(String(describing: naming)) \(String(describing: typed)) \(moved.point) \(atKey.point) \(followed.point) \(String(describing: u1?.point)) \(n1) \(n2)"
+            )
+        }
+        do {
+            let g0 = placeBond()
+            editor.move(g0.point.x, g0.point.y)
+            editor.down(g0.point.x, g0.point.y, modifiers: [.command])
+            editor.move(g0.point.x - 14, g0.point.y + 22)
+            editor.keys([" "])
+            s = editor.snapshot
+            let typed = s.typed
+            let afterBond = s.atoms.count
+            editor.keys(["Enter"])
+            s = editor.snapshot
+            let added = s.atoms.last!
+            let afterReturn = s.atoms.count
+            editor.move(g0.point.x - 24, g0.point.y + 30)
+            s = editor.snapshot
+            let followed = s.atoms.first { $0.id == g0.id }!
+            let stayed = s.atoms.first { $0.id == added.id }!
+            let n3 = s.atoms.count
+            editor.up(g0.point.x - 24, g0.point.y + 30)
+            editor.undo()
+            s = editor.snapshot
+            let n4 = s.atoms.count
+            let at = s.atoms.first { $0.id == g0.id }!
+            report.verify(
+                "Return before release commits the run and the move carries on",
+                typed == "␣" && afterBond == 2 && afterReturn == 3 && n3 == 3
+                    && tick(followed.point.x) == tick(g0.point.x) - 24 && tick(followed.point.y) == tick(g0.point.y) + 30
+                    && tick(stayed.point.x) == tick(added.point.x) && tick(stayed.point.y) == tick(added.point.y)
+                    && n4 == 2 && tick(at.point.x) == tick(g0.point.x) && tick(at.point.y) == tick(g0.point.y),
+                "\(String(describing: typed)) \(afterBond) \(afterReturn) \(followed.point) \(stayed.point) \(added.point) \(n3) \(n4) \(at.point)"
+            )
+        }
+        do {
+            let g0 = placeBond()
+            editor.move(g0.point.x, g0.point.y)
+            editor.down(g0.point.x, g0.point.y, modifiers: [.command])
+            editor.move(g0.point.x - 14, g0.point.y + 22)
+            editor.keys(["Delete"])
+            s = editor.snapshot
+            let afterDelete = s.atoms.count
+            editor.move(g0.point.x - 24, g0.point.y + 30)
+            editor.up(g0.point.x - 24, g0.point.y + 30)
+            editor.undo()
+            s = editor.snapshot
+            let u1 = s.atoms.count
+            let p1 = s.atoms.first { $0.id == g0.id }!
+            editor.undo()
+            s = editor.snapshot
+            let u2 = s.atoms.count
+            let p2 = s.atoms.first { $0.id == g0.id }!
+            report.verify(
+                "Delete during a held move ends the move and erases in two undo steps",
+                afterDelete == 0 && u1 == 2
+                    && tick(p1.point.x) == tick(g0.point.x) - 14 && tick(p1.point.y) == tick(g0.point.y) + 22
+                    && u2 == 2 && tick(p2.point.x) == tick(g0.point.x) && tick(p2.point.y) == tick(g0.point.y),
+                "\(afterDelete) \(u1) \(p1.point) \(u2) \(p2.point)"
+            )
+        }
     }
 
     // MARK: - Helpers
@@ -2295,6 +2473,11 @@ private final class Sequence {
     /// A coordinate in prototype pixels, rounded as the prototype's state does.
     private func px(_ value: Double) -> Int {
         Int((value / scale).rounded())
+    }
+
+    /// A world coordinate rounded as the prototype's state does.
+    private func tick(_ value: Double) -> Int {
+        Int(value.rounded())
     }
 
     /// A bond length that rounds to the prototype's 34 px at one decimal.

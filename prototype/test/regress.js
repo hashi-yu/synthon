@@ -662,6 +662,78 @@ await keys([' ','Enter']); s = await raw();
   const n = s.atoms.find(a=>a.label==='N'), ringAtom = nbs(s,g0.id).find(id=>id!==s.atoms[1].id);
   ok('ph tab: py attaches at position 2 first', nbs(s,ringAtom).includes(n.id), [ringAtom,n.id]); }
 }
+// ---- A held gesture and typed input stay live together
+{ await clear(); await move(200,200); await keys(['1']); await click(200,200); s = await raw(); const g0 = s.atoms[0];
+  await move(g0.x,g0.y); await p.keyboard.down('Meta'); await p.mouse.down(); await p.keyboard.up('Meta');
+  await move(g0.x-14,g0.y+22,1); s = await raw(); const moved = s.atoms.find(a=>a.id===g0.id);
+  await p.keyboard.type('n'); s = await raw(); const typed = s.typed, atKey = s.atoms.find(a=>a.id===g0.id);
+  await move(g0.x-24,g0.y+30,1); s = await raw(); const followed = s.atoms.find(a=>a.id===g0.id);
+  await p.mouse.up(); s = await raw(); const released = s.atoms.find(a=>a.id===g0.id);
+  await p.keyboard.press('Enter'); s = await raw(); const named = s.atoms.find(a=>a.id===g0.id);
+  await undo(); s = await raw(); const undo1 = s.atoms.find(a=>a.id===g0.id);
+  await undo(); s = await raw(); const undo2 = s.atoms.find(a=>a.id===g0.id);
+  ok('a letter during a held move keeps the move and its undo step',
+    typed==='n' && atKey.x===moved.x && atKey.y===moved.y
+      && followed.x===g0.x-24 && followed.y===g0.y+30
+      && released.x===followed.x && released.y===followed.y
+      && named.label==='N' && undo1.label==='C' && undo1.x===followed.x && undo1.y===followed.y
+      && undo2.x===g0.x && undo2.y===g0.y,
+    [typed,moved,atKey,followed,released,named,undo1,undo2]); }
+{ await clear(); await move(200,200); await keys(['1']); await click(200,200); s = await raw(); const g0 = s.atoms[0];
+  await move(g0.x,g0.y); await p.keyboard.down('Alt'); await p.mouse.down(); await p.keyboard.up('Alt');
+  await move(g0.x-14,g0.y+22,1); s = await raw();
+  const copy = s.atoms.find(a=>a.id!==g0.id && a.x===g0.x-14 && a.y===g0.y+22);
+  await p.keyboard.press('Space'); s = await raw(); const typed = s.typed, atKey = s.atoms.length;
+  await move(g0.x-24,g0.y+30,1); s = await raw(); const copied = s.atoms.find(a=>a.id===copy.id);
+  await p.mouse.up(); s = await raw(); const afterRelease = s.atoms.length;
+  await p.keyboard.press('Enter'); s = await raw(); const afterReturn = s.atoms.length;
+  await undo(); s = await raw(); const afterUndo1 = s.atoms.length;
+  await undo(); s = await raw(); const afterUndo2 = s.atoms.length;
+  await undo(); s = await raw(); const afterUndo3 = s.atoms.length;
+  ok('a bond symbol during a held copy keeps the copy and grows a bond',
+    typed==='␣' && atKey===4 && copied.x===g0.x-24 && copied.y===g0.y+30
+      && afterRelease===4 && afterReturn===5 && afterUndo1===4 && afterUndo2===2 && afterUndo3===0,
+    [typed,atKey,copy,copied,afterRelease,afterReturn,afterUndo1,afterUndo2,afterUndo3]); }
+{ await clear(); await move(200,200); await keys(['1']); await click(200,200); s = await raw(); const b0 = s.bonds[0];
+  const a = s.atoms.find(q=>q.id===b0.a), bb = s.atoms.find(q=>q.id===b0.b);
+  const mid = {x:(a.px+bb.px)/2, y:(a.py+bb.py)/2};
+  await move(mid.x,mid.y); await p.mouse.down(); await move(mid.x-14,mid.y+22,1);
+  s = await raw(); const moved = s.atoms.find(q=>q.id===b0.a);
+  await p.keyboard.type('n'); s = await raw(); const naming = s.word, typed = s.typed, atKey = s.atoms.find(q=>q.id===b0.a);
+  await move(mid.x-24,mid.y+30,1); s = await raw(); const followed = s.atoms.find(q=>q.id===b0.a);
+  await p.mouse.up(); s = await raw();
+  await undo(); s = await raw(); const u1 = s.atoms.find(q=>q.id===b0.a), n1 = s.atoms.length;
+  await undo(); s = await raw(); const n2 = s.atoms.length;
+  ok('a letter during a held bond adjustment keeps the adjustment',
+    naming==='n' && typed===null && atKey.x===moved.x && atKey.y===moved.y
+      && (followed.x!==moved.x || followed.y!==moved.y)
+      && u1.x===a.x && u1.y===a.y && n1===2 && n2===0,
+    [naming,typed,moved,atKey,followed,u1,n1,n2]); }
+{ await clear(); await move(200,200); await keys(['1']); await click(200,200); s = await raw(); const g0 = s.atoms[0];
+  await move(g0.x,g0.y); await p.keyboard.down('Meta'); await p.mouse.down(); await p.keyboard.up('Meta');
+  await move(g0.x-14,g0.y+22,1);
+  await p.keyboard.press('Space'); s = await raw(); const typed = s.typed, afterBond = s.atoms.length;
+  await p.keyboard.press('Enter'); s = await raw(); const added = s.atoms[s.atoms.length-1], afterReturn = s.atoms.length;
+  await move(g0.x-24,g0.y+30,1); s = await raw();
+  const followed = s.atoms.find(q=>q.id===g0.id), stayed = s.atoms.find(q=>q.id===added.id), n3 = s.atoms.length;
+  await p.mouse.up(); s = await raw();
+  await undo(); s = await raw(); const n4 = s.atoms.length, at = s.atoms.find(q=>q.id===g0.id);
+  ok('Return before release commits the run and the move carries on',
+    typed==='␣' && afterBond===2 && afterReturn===3 && n3===3
+      && followed.x===g0.x-24 && followed.y===g0.y+30
+      && stayed.x===added.x && stayed.y===added.y
+      && n4===2 && at.x===g0.x && at.y===g0.y,
+    [typed,afterBond,afterReturn,followed,stayed,added,n3,n4,at]); }
+{ await clear(); await move(200,200); await keys(['1']); await click(200,200); s = await raw(); const g0 = s.atoms[0];
+  await move(g0.x,g0.y); await p.keyboard.down('Meta'); await p.mouse.down(); await p.keyboard.up('Meta');
+  await move(g0.x-14,g0.y+22,1);
+  await p.keyboard.press('Delete'); s = await raw(); const afterDelete = s.atoms.length;
+  await move(g0.x-24,g0.y+30,1); await p.mouse.up(); s = await raw();
+  await undo(); s = await raw(); const u1 = s.atoms.length, p1 = s.atoms.find(q=>q.id===g0.id);
+  await undo(); s = await raw(); const u2 = s.atoms.length, p2 = s.atoms.find(q=>q.id===g0.id);
+  ok('Delete during a held move ends the move and erases in two undo steps',
+    afterDelete===0 && u1===2 && p1.x===g0.x-14 && p1.y===g0.y+22 && u2===2 && p2.x===g0.x && p2.y===g0.y,
+    [afterDelete,u1,p1,u2,p2]); }
 } catch (e) { res.push('FAIL threw ' + String(e)); }
 if (errs.length > errSeen) res.push('FAIL page error after the last case ' + JSON.stringify(errs.slice(errSeen)));
 res.push('errors ' + JSON.stringify(errs));

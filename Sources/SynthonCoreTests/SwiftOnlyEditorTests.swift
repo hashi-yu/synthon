@@ -146,6 +146,25 @@ final class SwiftOnlyEditorChecks {
             run.release(mid.x, mid.y)
             try self.report.equal(run.atomCount, 0, "Delete erases the hovered bond")
         }
+        report.run("redo with nothing to redo during a held bond adjustment keeps the adjustment") {
+            var run = Drive()
+            run.click(200, 200)
+            let mid = run.bondMidpoint
+            let before = run.point(0)
+            run.press(mid.x, mid.y)
+            run.move(mid.x + 12, mid.y + 20)
+            let undoDepth = run.state.undoStack.count
+            let adjusted = run.point(0)
+            try self.report.equal(run.state.redoStack.count, 0, "nothing to redo")
+            run.send(.redo)
+            try self.report.equal(run.modeName, "tuning", "adjustment after redo")
+            try self.report.equal(run.atomCount, 2, "atoms after redo")
+            try self.near(run.point(0), adjusted, "the adjusted atom stays")
+            try self.report.equal(run.state.undoStack.count, undoDepth, "undo history")
+            run.release(mid.x + 12, mid.y + 20)
+            run.send(.undo)
+            try self.near(run.point(0), before, "undo takes back the adjustment")
+        }
         return report.finish()
     }
 
