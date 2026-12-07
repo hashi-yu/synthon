@@ -114,7 +114,7 @@ A label is a list of tokens, such as `O` `Me`, or `C` `O` `2` `Et`. The tokenize
 
 These remain from Phase 0 and are reworked in roadmap Phase 3.
 
-- The `→` handle is drawn, and takes clicks, only while `Shift` is held and the pointer is over that molecule or the handle. The hit test returns it only while it is drawn, so it no longer blocks a stamp placed right of a molecule.
+- The `→` handle is drawn, and takes clicks, only while `Shift` is held and the pointer is over that molecule or the handle. While a typed run, a skeleton name, a pen, a molecule move or copy, or a bond adjustment is in progress it is neither drawn nor hit. The hit test returns it only while it is drawn, so it no longer blocks a stamp placed right of a molecule.
 - Dragging the `→` handle creates a reaction arrow and an inherited copy that keeps lineage IDs. While it is drawn, the handle takes hit priority over the ring preview.
 - Clicking an arrow opens the reagent editor. Arrow length and later positions follow the reagent text.
 - Scheme layout moves molecule origins only. A molecule that is not part of a reaction stays where the user put it.

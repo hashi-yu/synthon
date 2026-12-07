@@ -393,6 +393,19 @@ public struct EditorState: Sendable {
     public var nudge: NudgeState?
     public var note: String
 
+    /// The reaction handle obeys Shift only when no input or gesture owns the
+    /// pointer: a typed run, a skeleton name, a pen, a move, a copy or a bond
+    /// adjustment hides it, and the hit test uses this same value.
+    public var reactionHandleVisible: Bool {
+        guard shiftHeld else { return false }
+        switch mode {
+        case .typing, .naming, .pen, .grabbing, .tuning:
+            return false
+        case .idle, .pressing:
+            return true
+        }
+    }
+
     public init(
         document: Document = Document(),
         undoStack: [Document] = [],

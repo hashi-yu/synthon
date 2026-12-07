@@ -21,7 +21,7 @@ extension CanvasNSView {
                 showDiff: showDiff,
                 hovered: legacyHit(editor.hover),
                 hoveredMolecule: hoveredMolecule(),
-                showHandles: editor.shiftHeld,
+                showHandles: editor.reactionHandleVisible,
                 labelBackground: Theme.paper,
                 suppressedLabels: suppressed.map { [$0] } ?? []
             )
@@ -584,9 +584,10 @@ extension CanvasNSView {
     }
 
     /// The handle shows only while Shift is held and the pointer is over a
-    /// molecule or its handle. It is what the hit test uses too.
+    /// molecule or its handle, and only when no input or gesture is in progress.
+    /// It is what the hit test uses too.
     private func hoveredMolecule() -> MoleculeID? {
-        guard editor.shiftHeld else { return nil }
+        guard editor.reactionHandleVisible else { return nil }
         for molecule in editor.document.molecules where !molecule.atoms.isEmpty {
             if molecule.boundingBox.contains(editor.pointer)
                 || DocumentEngine.reactionHandleFrame(for: molecule).contains(editor.pointer) {

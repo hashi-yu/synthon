@@ -8,7 +8,7 @@ public enum Editor {
             at: point,
             zoom: max(zoom, 0.01),
             placement: state.placement,
-            shiftHeld: state.shiftHeld
+            shiftHeld: state.reactionHandleVisible
         )
     }
 
@@ -28,6 +28,12 @@ public enum Editor {
             keyDown(key, modifiers, &state, scale)
             if state.document != before, key != .comma, key != .period,
                state.pointer.x > -900, followsPointer(state) {
+                state.hover = hit(state, at: state.pointer, zoom: scale)
+            }
+            // A key that starts a run or a name hides the handle. Drop a stale
+            // handle hover so drawing and hit testing keep agreeing.
+            if case .reactionHandle = state.hover, !state.reactionHandleVisible,
+               state.pointer.x > -900 {
                 state.hover = hit(state, at: state.pointer, zoom: scale)
             }
         case .modifiers(let modifiers):
