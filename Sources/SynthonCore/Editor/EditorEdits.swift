@@ -199,13 +199,13 @@ extension Editor {
             for molecule in state.document.molecules {
                 let selected = molecule.atoms.filter { grab.atoms.contains($0.id) }
                 guard !selected.isEmpty else { continue }
-                let copied = DocumentEngine.clone(molecule)
-                let copiedIDs = Set(copied.atoms.map(\.id))
+                let copied = selected.count == molecule.atoms.count
+                    ? DocumentEngine.clone(molecule)
+                    : DocumentEngine.clone(molecule, atoms: Set(selected.map(\.id)))
                 state.document.molecules.append(copied)
-                for (index, atom) in molecule.atoms.enumerated() where grab.atoms.contains(atom.id) {
-                    idMap[atom.id] = copied.atoms[index].id
+                for (source, copy) in zip(selected, copied.atoms) {
+                    idMap[source.id] = copy.id
                 }
-                grab.atoms.formUnion(copiedIDs)
             }
             grab.atoms = Set(idMap.values)
         }

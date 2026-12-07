@@ -256,8 +256,14 @@ public enum DocumentEngine {
     }
 
     public static func clone(_ molecule: Molecule) -> Molecule {
+        clone(molecule, atoms: Set(molecule.atoms.map(\.id)))
+    }
+
+    /// Clones `atoms` and the bonds with both ends in it. A whole-molecule
+    /// clone goes through the same construction in the molecule's atom order.
+    public static func clone(_ molecule: Molecule, atoms selected: Set<AtomID>) -> Molecule {
         var idMap: [AtomID: AtomID] = [:]
-        let atoms = molecule.atoms.map { atom -> Atom in
+        let atoms = molecule.atoms.filter { selected.contains($0.id) }.map { atom -> Atom in
             let copy = Atom(
                 lineage: atom.lineage,
                 tokens: atom.tokens,
