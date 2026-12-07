@@ -14,6 +14,7 @@ public enum Editor {
 
     public static func handle(_ event: EditorEvent, state: inout EditorState, zoom: Double) {
         let scale = max(zoom, 0.01)
+        let handleWasVisible = state.reactionHandleVisible
         switch event {
         case .pointerDown(let point, let button, let modifiers):
             pointerDown(point, button, modifiers, &state, scale)
@@ -28,12 +29,6 @@ public enum Editor {
             keyDown(key, modifiers, &state, scale)
             if state.document != before, key != .comma, key != .period,
                state.pointer.x > -900, followsPointer(state) {
-                state.hover = hit(state, at: state.pointer, zoom: scale)
-            }
-            // A key that starts a run or a name hides the handle. Drop a stale
-            // handle hover so drawing and hit testing keep agreeing.
-            if case .reactionHandle = state.hover, !state.reactionHandleVisible,
-               state.pointer.x > -900 {
                 state.hover = hit(state, at: state.pointer, zoom: scale)
             }
         case .modifiers(let modifiers):
@@ -52,6 +47,22 @@ public enum Editor {
             redo(&state, scale)
         case .clear:
             clear(&state, scale)
+        }
+
+        // A press or a held gesture keeps hover on its target. Otherwise hover
+        // follows the handle when it shows or hides.
+        let handleVisible = state.reactionHandleVisible
+        if handleVisible != handleWasVisible, state.gesture == nil, state.pointer.x > -900 {
+            switch state.mode {
+            case .pressing:
+                break
+            default:
+                if handleVisible {
+                    state.hover = hit(state, at: state.pointer, zoom: scale)
+                } else if case .reactionHandle = state.hover {
+                    state.hover = hit(state, at: state.pointer, zoom: scale)
+                }
+            }
         }
     }
 
