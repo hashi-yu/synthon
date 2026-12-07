@@ -191,7 +191,7 @@ extension Editor {
     // MARK: - Grab
 
     static func grabMove(_ point: Point2D, _ state: inout EditorState, _ zoom: Double) {
-        guard case .grabbing(var grab) = state.mode else { return }
+        guard case .grabbing(var grab) = state.gesture else { return }
         if !grab.moved && point.distance(to: grab.start) <= 3 / zoom { return }
 
         if !grab.moved && grab.copy {
@@ -199,29 +199,27 @@ extension Editor {
             for molecule in state.document.molecules {
                 let selected = molecule.atoms.filter { grab.atoms.contains($0.id) }
                 guard !selected.isEmpty else { continue }
-                let copied = DocumentEngine.clone(molecule)
-                let copiedIDs = Set(copied.atoms.map(\.id))
+                let copied = selected.count == molecule.atoms.count
+                    ? DocumentEngine.clone(molecule)
+                    : DocumentEngine.clone(molecule, atoms: Set(selected.map(\.id)))
                 state.document.molecules.append(copied)
-                for (index, atom) in molecule.atoms.enumerated() where grab.atoms.contains(atom.id) {
-                    idMap[atom.id] = copied.atoms[index].id
+                for (source, copy) in zip(selected, copied.atoms) {
+                    idMap[source.id] = copy.id
                 }
-                grab.atoms.formUnion(copiedIDs)
             }
             grab.atoms = Set(idMap.values)
         }
 
         grab.moved = true
         let delta = point - grab.last
-        var movedMolecules = Set<MoleculeID>()
         for moleculeIndex in state.document.molecules.indices {
-            let molecule = state.document.molecules[moleculeIndex]
-            if molecule.atoms.contains(where: { grab.atoms.contains($0.id) }),
-               movedMolecules.insert(molecule.id).inserted {
-                state.document.molecules[moleculeIndex].origin += delta
+            for atomIndex in state.document.molecules[moleculeIndex].atoms.indices
+            where grab.atoms.contains(state.document.molecules[moleculeIndex].atoms[atomIndex].id) {
+                state.document.molecules[moleculeIndex].atoms[atomIndex].localPosition += delta
             }
         }
         grab.last = point
-        state.mode = .grabbing(grab)
+        state.gesture = .grabbing(grab)
     }
 
     // MARK: - Plans and edits

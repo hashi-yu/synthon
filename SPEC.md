@@ -98,7 +98,7 @@ A label is a list of tokens, such as `O` `Me`, or `C` `O` `2` `Et`. The tokenize
 ## Architecture
 
 - `SynthonCore` holds all drawing logic as one pure state machine. It takes pointer and key events and the zoom factor, and returns the new state. It has no AppKit dependency.
-- The state holds the document, the undo history, the placement setting, the hover target, one caret, and one mode: idle, pressing, pen, a typed run, naming a skeleton, or grabbing a molecule.
+- The state holds the document, the undo history, the placement setting, the hover target, one caret, and one mode: idle, pressing, pen, a typed run, or naming a skeleton. A held molecule move, copy or bond adjustment is a separate value that can stay live alongside the mode, so typed input does not end it.
 - A typed run is `{ atom, text, segs: [{ order, turn, text, from }], cur, hist }`: the start atom, its new label, one segment per new bond, the run's caret, and snapshots for stepping back.
 - A preview value derived from the state describes everything drawn in the accent color.
 - `SynthonApp` translates `NSEvent` into those events and draws the state and the preview. Letters map by key code, so that a Japanese input source does not change them.
