@@ -165,6 +165,63 @@ final class SwiftOnlyEditorChecks {
             run.send(.undo)
             try self.near(run.point(0), before, "undo takes back the adjustment")
         }
+        report.run("a typed run hides the reaction handle while Shift is down") {
+            var run = Drive()
+            run.click(200, 200)
+            run.click(200, 200)
+            run.move(run.handleCenter.x, run.handleCenter.y)
+            run.send(.modifiers([.shift]))
+            try self.report.equal(run.hitAtHandle, "reactionHandle", "nothing in progress shows the handle")
+            run.send(.key(.letter("n"), modifiers: [.shift]))
+            try self.report.equal(run.modeName, "typing", "mode")
+            try self.report.check(run.state.hover.kindName != "reactionHandle", "stale handle hover \(run.state.hover.kindName)")
+            try self.report.check(run.hitAtHandle != "reactionHandle", "hit \(run.hitAtHandle)")
+        }
+        report.run("a skeleton name hides the reaction handle while Shift is down") {
+            var run = Drive()
+            run.click(200, 200)
+            run.move(run.handleCenter.x, run.handleCenter.y)
+            run.send(.modifiers([.shift]))
+            run.send(.key(.letter("p"), modifiers: [.shift]))
+            try self.report.equal(run.modeName, "naming", "mode")
+            try self.report.check(run.state.hover.kindName != "reactionHandle", "stale handle hover \(run.state.hover.kindName)")
+            try self.report.check(run.hitAtHandle != "reactionHandle", "hit \(run.hitAtHandle)")
+        }
+        report.run("a held pen hides the reaction handle while Shift is down") {
+            var run = Drive()
+            run.click(200, 200)
+            run.press(200, 200)
+            run.move(260, 170)
+            try self.report.equal(run.modeName, "pen", "mode")
+            run.send(.modifiers([.shift]))
+            try self.report.check(run.hitAtHandle != "reactionHandle", "hit \(run.hitAtHandle)")
+        }
+        report.run("a held molecule move or copy hides the reaction handle while Shift is down") {
+            var run = Drive()
+            run.click(200, 200)
+            run.press(200, 200, modifiers: [.command])
+            run.move(240, 230)
+            try self.report.equal(run.modeName, "grabbing", "move mode")
+            run.send(.modifiers([.shift]))
+            try self.report.check(run.hitAtHandle != "reactionHandle", "move hit \(run.hitAtHandle)")
+            run.release(240, 230)
+            guard let moved = run.point(0) else { throw CheckFailure("no atom after the move") }
+            run.press(moved.x, moved.y, modifiers: [.option])
+            run.move(moved.x + 30, moved.y + 30)
+            try self.report.equal(run.modeName, "grabbing", "copy mode")
+            run.send(.modifiers([.shift]))
+            try self.report.check(run.hitAtHandle != "reactionHandle", "copy hit \(run.hitAtHandle)")
+        }
+        report.run("a held bond adjustment hides the reaction handle while Shift is down") {
+            var run = Drive()
+            run.click(200, 200)
+            let mid = run.bondMidpoint
+            run.press(mid.x, mid.y)
+            run.move(mid.x + 12, mid.y + 20)
+            try self.report.equal(run.modeName, "tuning", "mode")
+            run.send(.modifiers([.shift]))
+            try self.report.check(run.hitAtHandle != "reactionHandle", "hit \(run.hitAtHandle)")
+        }
         return report.finish()
     }
 
@@ -222,6 +279,20 @@ private struct Drive {
             return Point2D(x: -999, y: -999)
         }
         return Point2D(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+    }
+
+    /// The centre of the first molecule's reaction handle.
+    var handleCenter: Point2D {
+        guard let molecule = state.document.molecules.first else {
+            return Point2D(x: -999, y: -999)
+        }
+        let frame = DocumentEngine.reactionHandleFrame(for: molecule)
+        return Point2D(x: frame.midX, y: frame.midY)
+    }
+
+    /// What the editor's hit test says at the handle's centre.
+    var hitAtHandle: String {
+        Editor.hit(state, at: handleCenter, zoom: 1).kindName
     }
 
     var typed: String? {
