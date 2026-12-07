@@ -2423,6 +2423,159 @@ private final class Sequence {
                 "\(afterDelete) \(u1) \(p1.point) \(u2) \(p2.point)"
             )
         }
+        do {
+            let g0 = placeBond()
+            editor.move(g0.point.x, g0.point.y)
+            editor.down(g0.point.x, g0.point.y, modifiers: [.command])
+            editor.move(g0.point.x - 14, g0.point.y + 22)
+            editor.keys(["n"])
+            let typed = editor.snapshot.typed
+            editor.keys(["Escape"])
+            s = editor.snapshot
+            let at = s.atoms.first { $0.id == g0.id }!
+            let afterEscAtoms = s.atoms.count
+            let afterEscTyped = s.typed
+            let afterEscMode = editor.modeName
+            editor.move(g0.point.x - 24, g0.point.y + 30)
+            s = editor.snapshot
+            let still = s.atoms.first { $0.id == g0.id }!
+            editor.up(g0.point.x - 24, g0.point.y + 30)
+            editor.undo()
+            s = editor.snapshot
+            report.verify(
+                "Esc during a held move with a typed label drops the label and the move",
+                typed == "n" && afterEscAtoms == 2
+                    && tick(at.point.x) == tick(g0.point.x) && tick(at.point.y) == tick(g0.point.y)
+                    && afterEscTyped == nil && afterEscMode == "idle"
+                    && tick(still.point.x) == tick(g0.point.x) && tick(still.point.y) == tick(g0.point.y)
+                    && s.atoms.count == 0,
+                "\(String(describing: typed)) \(at.point) \(afterEscAtoms) \(String(describing: afterEscTyped)) \(afterEscMode) \(still.point) \(s.atoms.count)"
+            )
+        }
+        do {
+            let g0 = placeBond()
+            editor.move(g0.point.x, g0.point.y)
+            editor.down(g0.point.x, g0.point.y, modifiers: [.command])
+            editor.move(g0.point.x - 14, g0.point.y + 22)
+            editor.keys([" "])
+            s = editor.snapshot
+            let spaceTyped = s.typed, spaceGrow = s.grow, spaceAtoms = s.atoms.count
+            editor.keys(["Escape"])
+            s = editor.snapshot
+            let e1Typed = s.typed, e1Grow = s.grow
+            let e1X = tick(s.atoms.first { $0.id == g0.id }!.point.x)
+            editor.keys(["Escape"])
+            s = editor.snapshot
+            let e2Typed = s.typed, e2Grow = s.grow
+            let e2X = tick(s.atoms.first { $0.id == g0.id }!.point.x)
+            editor.move(g0.point.x - 24, g0.point.y + 30)
+            s = editor.snapshot
+            let followed = s.atoms.first { $0.id == g0.id }!
+            editor.up(g0.point.x - 24, g0.point.y + 30)
+            editor.keys(["Enter"])
+            s = editor.snapshot
+            let doneAtoms = s.atoms.count, doneBonds = s.bonds.count, doneTyped = s.typed
+            editor.undo()
+            s = editor.snapshot
+            let u1Atoms = s.atoms.count
+            let u1X = s.atoms.first { $0.id == g0.id }.map { tick($0.point.x) } ?? -999
+            editor.undo()
+            s = editor.snapshot
+            let u2Atoms = s.atoms.count
+            let u2X = s.atoms.first { $0.id == g0.id }.map { tick($0.point.x) } ?? -999
+            report.verify(
+                "Esc in a held move with a run and a bond moves the run caret and keeps the move",
+                spaceTyped == "␣" && spaceGrow == 0 && spaceAtoms == 2
+                    && e1Typed == "␣" && e1Grow == -1 && e1X == tick(g0.point.x) - 14
+                    && e2Typed == "␣" && e2Grow == -1 && e2X == tick(g0.point.x) - 14
+                    && tick(followed.point.x) == tick(g0.point.x) - 24 && tick(followed.point.y) == tick(g0.point.y) + 30
+                    && doneAtoms == 3 && doneBonds == 2 && doneTyped == nil
+                    && u1Atoms == 2 && u1X == tick(g0.point.x) - 24
+                    && u2Atoms == 2 && u2X == tick(g0.point.x),
+                "\(String(describing: spaceTyped)) \(String(describing: spaceGrow)) \(spaceAtoms) \(String(describing: e1Typed)) \(String(describing: e1Grow)) \(e1X) \(String(describing: e2Typed)) \(String(describing: e2Grow)) \(e2X) \(followed.point) \(doneAtoms) \(doneBonds) \(String(describing: doneTyped)) \(u1Atoms) \(u1X) \(u2Atoms) \(u2X)"
+            )
+        }
+        do {
+            let g0 = placeBond()
+            editor.move(g0.point.x, g0.point.y)
+            editor.down(g0.point.x, g0.point.y, modifiers: [.command])
+            editor.move(g0.point.x - 14, g0.point.y + 22)
+            editor.keys(["n"])
+            let typed = editor.snapshot.typed
+            editor.undo()
+            s = editor.snapshot
+            let steppedTyped = s.typed
+            let steppedX = tick(s.atoms.first { $0.id == g0.id }!.point.x)
+            editor.move(g0.point.x - 24, g0.point.y + 30)
+            s = editor.snapshot
+            let followed = s.atoms.first { $0.id == g0.id }!
+            editor.up(g0.point.x - 24, g0.point.y + 30)
+            editor.undo()
+            s = editor.snapshot
+            let u1Atoms = s.atoms.count
+            let u1X = tick(s.atoms.first { $0.id == g0.id }!.point.x)
+            editor.undo()
+            s = editor.snapshot
+            report.verify(
+                "undo during a held move with typed input steps back one key and keeps the move",
+                typed == "n" && steppedTyped == nil && steppedX == tick(g0.point.x) - 14
+                    && tick(followed.point.x) == tick(g0.point.x) - 24 && tick(followed.point.y) == tick(g0.point.y) + 30
+                    && u1Atoms == 2 && u1X == tick(g0.point.x) && s.atoms.count == 0,
+                "\(String(describing: typed)) \(String(describing: steppedTyped)) \(steppedX) \(followed.point) \(u1Atoms) \(u1X) \(s.atoms.count)"
+            )
+        }
+        do {
+            let g0 = placeBond()
+            editor.move(g0.point.x, g0.point.y)
+            editor.down(g0.point.x, g0.point.y, modifiers: [.option])
+            editor.move(g0.point.x - 14, g0.point.y + 22)
+            editor.send(.modifiers([]))
+            editor.keys(["n"])
+            let typed = editor.snapshot.typed
+            editor.up(g0.point.x - 14, g0.point.y + 22)
+            editor.keys(["Enter"])
+            s = editor.snapshot
+            let original = s.atoms.first { $0.id == g0.id }!
+            let copy = s.atoms.first {
+                $0.id != g0.id
+                    && tick($0.point.x) == tick(g0.point.x) - 14 && tick($0.point.y) == tick(g0.point.y) + 22
+            }!
+            report.verify(
+                "a letter after a held copy with the modifier released lands on the original",
+                typed == "n" && original.label == "N"
+                    && tick(original.point.x) == tick(g0.point.x) && tick(original.point.y) == tick(g0.point.y)
+                    && copy.label == "C"
+                    && tick(copy.point.x) == tick(g0.point.x) - 14 && tick(copy.point.y) == tick(g0.point.y) + 22,
+                "\(String(describing: typed)) \(original.label) \(original.point) \(copy.label) \(copy.point)"
+            )
+        }
+        do {
+            let g0 = placeBond()
+            editor.move(g0.point.x, g0.point.y)
+            editor.down(g0.point.x, g0.point.y, modifiers: [.option])
+            editor.send(.modifiers([]))
+            editor.keys([" "])
+            editor.keys(["Enter"])
+            s = editor.snapshot
+            let added = s.atoms.last!
+            let returnedAtoms = s.atoms.count, returnedBonds = s.bonds.count
+            editor.move(g0.point.x - 14, g0.point.y + 22)
+            s = editor.snapshot
+            let draggedAtoms = s.atoms.count, draggedBonds = s.bonds.count
+            let atAdded = s.atoms.filter {
+                tick($0.point.x) == tick(added.point.x) && tick($0.point.y) == tick(added.point.y)
+            }.count
+            editor.up(g0.point.x - 14, g0.point.y + 22)
+            editor.undo()
+            s = editor.snapshot
+            report.verify(
+                "a held copy copies only the grabbed atoms and the bonds among them",
+                returnedAtoms == 3 && returnedBonds == 2
+                    && draggedAtoms == 5 && draggedBonds == 3
+                    && atAdded == 1 && s.atoms.count == 2,
+                "\(returnedAtoms) \(returnedBonds) \(draggedAtoms) \(draggedBonds) \(added.point) \(atAdded) \(s.atoms.count)"
+            )
+        }
     }
 
     // MARK: - Helpers
