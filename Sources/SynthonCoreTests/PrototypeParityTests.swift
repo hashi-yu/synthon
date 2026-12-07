@@ -139,7 +139,7 @@ final class PrototypeParityChecks {
             run.release(200, 213.4)
             try self.report.equal(run.state.document.molecules.flatMap(\.atoms).count, 2, "Delete erases nothing")
         }
-        report.run("Shift while typing shows and hides the reaction handle") {
+        report.run("Shift while typing does not show the reaction handle") {
             var run = Replay()
             run.click(200, 200)
             run.click(200, 200)
@@ -149,10 +149,17 @@ final class PrototypeParityChecks {
             run.send(.pointerMove(point: frame.center, modifiers: []))
             try self.report.equal(run.state.hover.kindName, "none", "before Shift")
             run.send(.modifiers([.shift]))
-            try self.report.equal(run.state.hover.kindName, "reactionHandle", "Shift down while typing")
+            try self.report.equal(run.state.hover.kindName, "none", "Shift down while typing")
+            try self.report.check(
+                Editor.hit(run.state, at: frame.center, zoom: 1).kindName != "reactionHandle",
+                "hit while typing"
+            )
             run.send(.modifiers([]))
             try self.report.equal(run.state.hover.kindName, "none", "Shift up while typing")
             guard case .typing = run.state.mode else { throw CheckFailure("typing ended") }
+            run.keys([.returnKey])
+            run.send(.modifiers([.shift]))
+            try self.report.equal(run.state.hover.kindName, "reactionHandle", "Shift down with nothing in progress")
         }
         return report.finish()
     }
