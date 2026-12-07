@@ -397,9 +397,9 @@ public struct EditorState: Sendable {
     /// pointer: a typed run, a skeleton name, a pen, a move, a copy or a bond
     /// adjustment hides it, and the hit test uses this same value.
     public var reactionHandleVisible: Bool {
-        guard shiftHeld else { return false }
+        guard shiftHeld, gesture == nil else { return false }
         switch mode {
-        case .typing, .naming, .pen, .grabbing, .tuning:
+        case .typing, .naming, .pen:
             return false
         case .idle, .pressing:
             return true
