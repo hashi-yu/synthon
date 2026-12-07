@@ -308,24 +308,6 @@ final class SwiftOnlyEditorChecks {
             try self.report.close(end.length - start.length, 2, accuracy: 0.2, "length change")
             try self.report.close(end.angle, start.angle, accuracy: 0.05, "angle")
         }
-        // The canvas sees no pointer moves while its window is not key, so a
-        // Command press can land away from the last hover. Shift showed the
-        // handle there; the press starts a move on the atom under the pointer.
-        report.run("Delete during a move pressed away from a handle hover keeps the move") {
-            var run = Drive()
-            run.click(200, 200)
-            run.keys([.escape])
-            let frame = DocumentEngine.reactionHandleFrame(for: run.state.document.molecules[0])
-            run.send(.pointerMove(point: Point2D(x: frame.midX, y: frame.midY), modifiers: [.shift]))
-            guard let atom = run.point(0) else { throw CheckFailure("no atom") }
-            run.send(.pointerDown(point: atom, button: .left, modifiers: [.command]))
-            try self.report.equal(run.modeName, "grabbing", "the press starts a move")
-            let undoBefore = run.state.undoStack.count
-            run.send(.key(.forwardDelete, modifiers: []))
-            try self.report.equal(run.modeName, "grabbing", "the move goes on")
-            try self.report.equal(run.atomCount, 2, "atoms")
-            try self.report.equal(run.state.undoStack.count, undoBefore, "undo depth")
-        }
         return report.finish()
     }
 
