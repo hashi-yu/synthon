@@ -2562,6 +2562,7 @@ private final class Sequence {
             editor.move(g0.point.x - 14, g0.point.y + 22)
             s = editor.snapshot
             let draggedAtoms = s.atoms.count, draggedBonds = s.bonds.count
+            let rawBonds = editor.state.document.molecules.reduce(0) { $0 + $1.bonds.count }
             let atAdded = s.atoms.filter {
                 tick($0.point.x) == tick(added.point.x) && tick($0.point.y) == tick(added.point.y)
             }.count
@@ -2571,9 +2572,9 @@ private final class Sequence {
             report.verify(
                 "a held copy copies only the grabbed atoms and the bonds among them",
                 returnedAtoms == 3 && returnedBonds == 2
-                    && draggedAtoms == 5 && draggedBonds == 3
+                    && draggedAtoms == 5 && draggedBonds == 3 && rawBonds == 3
                     && atAdded == 1 && s.atoms.count == 2,
-                "\(returnedAtoms) \(returnedBonds) \(draggedAtoms) \(draggedBonds) \(added.point) \(atAdded) \(s.atoms.count)"
+                "\(returnedAtoms) \(returnedBonds) \(draggedAtoms) \(draggedBonds) raw bonds \(rawBonds) \(added.point) \(atAdded) \(s.atoms.count)"
             )
         }
     }
