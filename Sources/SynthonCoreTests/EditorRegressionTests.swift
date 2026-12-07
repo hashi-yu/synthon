@@ -2686,14 +2686,17 @@ private final class EditorDriver {
     }
 
     var modeName: String {
+        switch state.gesture {
+        case .grabbing: return "grabbing"
+        case .tuning: return "tuning"
+        case nil: break
+        }
         switch state.mode {
         case .idle: return "idle"
         case .pressing: return "pressing"
         case .pen: return "pen"
         case .typing: return "typing"
         case .naming: return "naming"
-        case .grabbing: return "grabbing"
-        case .tuning: return "tuning"
         }
     }
 

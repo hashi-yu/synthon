@@ -706,10 +706,10 @@ extension Editor {
 
     static func hint(_ state: EditorState, typed: TypedPreview?) -> String {
         if !state.note.isEmpty { return state.note }
-        if case .tuning = state.mode {
+        if case .tuning = state.gesture {
             return "Release to commit. Blue when it locks to a standard. Hold Shift to keep the far side's direction"
         }
-        if case .grabbing(let grab) = state.mode {
+        if case .grabbing(let grab) = state.gesture {
             return grab.copy ? "Release to duplicate. Esc cancels" : "Release to move. Esc cancels"
         }
         if case .naming(let naming) = state.mode {

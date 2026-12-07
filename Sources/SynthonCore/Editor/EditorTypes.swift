@@ -365,6 +365,12 @@ public enum EditorMode: Sendable {
     case pen(PenState)
     case typing(TypingState)
     case naming(NamingState)
+}
+
+/// A pointer gesture that stays live until release, independent of typed input.
+/// A molecule move, a molecule copy and a bond adjustment live here, so typing
+/// while one is held does not end it.
+public enum HeldGesture: Sendable {
     case grabbing(GrabState)
     case tuning(TuneState)
 }
@@ -380,7 +386,10 @@ public struct EditorState: Sendable {
     public var caret: AtomID?
     /// Whether Shift is held, which reveals the reaction-arrow handle.
     public var shiftHeld: Bool
+    /// The typed input: idle, pressing, a pen, a typed run or a skeleton name.
     public var mode: EditorMode
+    /// The held move, copy or bond adjustment, if any. It runs alongside `mode`.
+    public var gesture: HeldGesture?
     public var nudge: NudgeState?
     public var note: String
 
@@ -394,6 +403,7 @@ public struct EditorState: Sendable {
         caret: AtomID? = nil,
         shiftHeld: Bool = false,
         mode: EditorMode = .idle,
+        gesture: HeldGesture? = nil,
         nudge: NudgeState? = nil,
         note: String = ""
     ) {
@@ -406,6 +416,7 @@ public struct EditorState: Sendable {
         self.caret = caret
         self.shiftHeld = shiftHeld
         self.mode = mode
+        self.gesture = gesture
         self.nudge = nudge
         self.note = note
     }

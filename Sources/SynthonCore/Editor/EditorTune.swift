@@ -191,7 +191,7 @@ extension Editor {
 
     static func tuneInfo(_ state: EditorState, _ zoom: Double) -> TunePreview? {
         let target: (pivot: AtomID, grabbed: AtomID)?
-        switch state.mode {
+        switch state.gesture {
         case .tuning(let tune):
             target = (tune.pivot, tune.grabbed)
         default:

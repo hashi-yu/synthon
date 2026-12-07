@@ -27,16 +27,18 @@ public enum Editor {
             let before = state.document
             keyDown(key, modifiers, &state, scale)
             if state.document != before, key != .comma, key != .period,
-               state.pointer.x > -900, followsPointer(state.mode) {
+               state.pointer.x > -900, followsPointer(state) {
                 state.hover = hit(state, at: state.pointer, zoom: scale)
             }
         case .modifiers(let modifiers):
             state.shiftHeld = modifiers.contains(.shift)
-            switch state.mode {
-            case .idle, .typing, .naming:
-                if state.pointer.x > -900 { state.hover = hit(state, at: state.pointer, zoom: scale) }
-            default:
-                break
+            if state.gesture == nil {
+                switch state.mode {
+                case .idle, .typing, .naming:
+                    if state.pointer.x > -900 { state.hover = hit(state, at: state.pointer, zoom: scale) }
+                default:
+                    break
+                }
             }
         case .undo:
             undo(&state, scale)
@@ -47,9 +49,10 @@ public enum Editor {
         }
     }
 
-    static func followsPointer(_ mode: EditorMode) -> Bool {
-        switch mode {
-        case .pen, .grabbing, .tuning: return false
+    static func followsPointer(_ state: EditorState) -> Bool {
+        if state.gesture != nil { return false }
+        switch state.mode {
+        case .pen: return false
         default: return true
         }
     }
@@ -96,19 +99,21 @@ public enum Editor {
         state.nudge = nil
     }
 
-    /// Ends a press, molecule move or bond adjustment as a release does.
+    /// Ends a held move, copy or bond adjustment as a release does. Typed input
+    /// keeps running; only the transient press is dropped.
     static func endGesture(_ state: inout EditorState) {
-        switch state.mode {
+        guard let gesture = state.gesture else {
+            if case .pressing = state.mode { state.mode = .idle }
+            return
+        }
+        switch gesture {
         case .grabbing(let grab):
             if grab.moved { pushSnapshot(&state, grab.snapshot) }
         case .tuning(let tune):
             if tune.moved { pushSnapshot(&state, tune.snapshot) }
-        case .pressing:
-            break
-        case .idle, .pen, .typing, .naming:
-            return
         }
-        state.mode = .idle
+        state.gesture = nil
+        if case .pressing = state.mode { state.mode = .idle }
     }
 
     /// Replaces the document from outside the editor (demo load, reaction step,
@@ -116,6 +121,7 @@ public enum Editor {
     public static func replaceDocument(_ document: Document, state: inout EditorState, zoom: Double) {
         pushUndo(&state)
         state.mode = .idle
+        state.gesture = nil
         restore(document, &state, max(zoom, 0.01))
     }
 
@@ -157,6 +163,7 @@ public enum Editor {
             erase(&state, zoom) { _ in Document() }
         }
         state.mode = .idle
+        state.gesture = nil
         state.hover = .none
         state.note = ""
     }
@@ -207,7 +214,7 @@ public enum Editor {
             }
             if let seed, let moleculeID = EditorDocument.moleculeID(state.document, containing: seed) {
                 let atoms = Set(state.document.molecule(moleculeID)?.atoms.map(\.id) ?? [])
-                state.mode = .grabbing(GrabState(
+                state.gesture = .grabbing(GrabState(
                     atoms: atoms,
                     copy: modifiers.contains(.option),
                     start: point,
@@ -236,12 +243,18 @@ public enum Editor {
     ) {
         state.pointer = point
         state.shiftHeld = modifiers.contains(.shift)
-        switch state.mode {
+        switch state.gesture {
         case .grabbing:
             grabMove(point, &state, zoom)
+            return
         case .tuning(var tune):
             tuneDrag(&tune, to: point, keep: modifiers.contains(.shift), &state)
-            state.mode = .tuning(tune)
+            state.gesture = .tuning(tune)
+            return
+        case nil:
+            break
+        }
+        switch state.mode {
         case .pen(var pen):
             pen.moved = max(pen.moved, point.distance(to: pen.down))
             state.mode = .pen(pen)
@@ -254,7 +267,7 @@ public enum Editor {
                 case .bond(let bond):
                     if var tune = tuneStart(bond, at: press.start, grabbed: nil, state) {
                         tuneDrag(&tune, to: point, keep: modifiers.contains(.shift), &state)
-                        state.mode = .tuning(tune)
+                        state.gesture = .tuning(tune)
                     } else {
                         state.note = "A ring bond cannot be adjusted"
                     }
@@ -286,13 +299,10 @@ public enum Editor {
     ) {
         state.pointer = point
         state.shiftHeld = modifiers.contains(.shift)
-        switch state.mode {
-        case .grabbing, .tuning:
+        if state.gesture != nil {
             endGesture(&state)
             state.hover = hit(state, at: point, zoom: zoom)
             return
-        default:
-            break
         }
         guard button == .left else { return }
 
@@ -420,19 +430,23 @@ public enum Editor {
             let penActive: Bool
             if case .pen = state.mode { penActive = true } else { penActive = false }
             if !typingActive, !namingActive, !penActive { state.caret = nil }
-            // A cancel keeps the press it came from, so a held drag can go on.
             switch state.mode {
             case .pen:
                 cancelPen(&state, zoom)
-            case .grabbing(let grab):
-                state.mode = .idle
-                restore(grab.snapshot, &state, zoom)
-            case .tuning(let tune):
-                state.mode = .pressing(PressState(start: tune.start, hit: .bond(tune.bond), moved: true))
-                restore(tune.snapshot, &state, zoom)
             case .typing, .naming:
                 state.mode = .idle
             case .idle, .pressing:
+                break
+            }
+            switch state.gesture {
+            case .grabbing(let grab):
+                state.gesture = nil
+                restore(grab.snapshot, &state, zoom)
+            case .tuning(let tune):
+                state.gesture = nil
+                state.mode = .pressing(PressState(start: tune.start, hit: .bond(tune.bond), moved: true))
+                restore(tune.snapshot, &state, zoom)
+            case nil:
                 break
             }
             return
