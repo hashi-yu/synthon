@@ -222,6 +222,31 @@ final class SwiftOnlyEditorChecks {
             run.send(.modifiers([.shift]))
             try self.report.check(run.hitAtHandle != "reactionHandle", "hit \(run.hitAtHandle)")
         }
+        for input in ["typing", "naming"] {
+            for key in [EditorKey.escape, .backspace, .forwardDelete] {
+                for placement in [1, 6] {
+                    report.run("\(key) restores the handle after \(input) with placement \(placement)") {
+                        var run = Drive()
+                        run.click(200, 200)
+                        if input == "typing" { run.click(200, 200) }
+                        run.keys([.digit(placement)])
+                        let handle = run.handleCenter
+                        run.move(handle.x, handle.y)
+                        run.send(.modifiers([.shift]))
+                        run.send(.key(.letter("p"), modifiers: [.shift]))
+                        try self.report.equal(run.modeName, input, "input mode")
+                        run.send(.key(key, modifiers: [.shift]))
+                        try self.report.equal(run.modeName, "idle", "input ended")
+                        let hit = Editor.hit(run.state, at: handle, zoom: 1)
+                        try self.report.equal(hit.kindName, "reactionHandle", "click target")
+                        try self.report.equal(run.state.hover, hit, "hover after input")
+                        let preview = Editor.preview(run.state, zoom: 1)
+                        try self.report.check(preview.ringPlan == nil, "ring ghost over handle")
+                        try self.report.check(!preview.hint.contains("Click to place"), "hint: \(preview.hint)")
+                    }
+                }
+            }
+        }
         return report.finish()
     }
 
