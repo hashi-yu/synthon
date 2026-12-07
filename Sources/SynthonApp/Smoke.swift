@@ -46,6 +46,7 @@ enum SmokeRunner {
         passed = runBondDragCheck() && passed
         passed = runPlacementCheck() && passed
         passed = runRolloverCheck() && passed
+        passed = runShiftHandleCheck() && passed
         print(passed ? "SMOKE PASS" : "SMOKE FAIL")
         return passed ? 0 : 1
     }
@@ -64,12 +65,12 @@ enum SmokeRunner {
             $0.atom.tokens == nil && $0.degree == 2 && $0.atom.id != nitrogen.atom.id
         }!
 
-        driver.move(carbon.point)
+        driver.click(carbon.point.x, carbon.point.y)
         driver.press(.space)
         driver.type("ome")
         driver.press(.returnKey)
 
-        driver.move(nitrogen.point)
+        driver.click(nitrogen.point.x, nitrogen.point.y)
         driver.press(.space)
         driver.type("boc")
         driver.press(.returnKey)
@@ -83,7 +84,7 @@ enum SmokeRunner {
         let atoms = DocumentView(canvas.currentDocument).atoms.sorted { $0.point.x < $1.point.x }
         guard atoms.count >= 3 else { return }
         let carbon3 = atoms[2]
-        driver.move(carbon3.point)
+        driver.click(carbon3.point.x, carbon3.point.y)
         driver.press(.equals)
         driver.type("o")
         driver.press(.returnKey)
@@ -99,12 +100,12 @@ enum SmokeRunner {
         let top = atoms.min { $0.point.y < $1.point.y }!
         let bottom = atoms.max { $0.point.y < $1.point.y }!
 
-        driver.move(top.point)
+        driver.click(top.point.x, top.point.y)
         driver.press(.space)
         driver.type("oh")
         driver.press(.returnKey)
 
-        driver.move(bottom.point)
+        driver.click(bottom.point.x, bottom.point.y)
         driver.press(.space)
         driver.type("nh2")
         driver.press(.returnKey)
@@ -286,6 +287,38 @@ enum SmokeRunner {
         return ok
     }
 
+    /// Shift pressed or released with the pointer still shows or hides the
+    /// reaction handle at once, through flagsChanged.
+    private static func runShiftHandleCheck() -> Bool {
+        _ = NSApplication.shared
+        var ok = true
+        func check(_ condition: Bool, _ message: @autoclosure () -> String) {
+            if !condition {
+                print("SMOKE FAIL shift handle: \(message())")
+                ok = false
+            }
+        }
+        let canvas = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 760))
+        canvas.layoutSubtreeIfNeeded()
+        let driver = Driver(canvas)
+        driver.click(250, 300)
+        guard let molecule = canvas.currentDocument.molecules.first else {
+            print("SMOKE FAIL shift handle: no molecule")
+            return false
+        }
+        let frame = DocumentEngine.reactionHandleFrame(for: molecule)
+        let zoom = Double(canvas.zoom)
+        driver.move(frame.midX * zoom + Double(canvas.pan.x), frame.midY * zoom + Double(canvas.pan.y))
+        let isHandle = { if case .reactionHandle = canvas.editor.hover { return true } else { return false } }
+        check(!isHandle(), "handle shown before Shift")
+        driver.flags([.shift])
+        check(isHandle(), "Shift down with a still pointer left hover \(canvas.editor.hover)")
+        driver.flags([])
+        check(!isHandle(), "Shift up with a still pointer kept the handle")
+        print("SMOKE shift handle: Shift down and up update the handle without a pointer move")
+        return ok
+    }
+
     // MARK: - Check and export
 
     private static func runBenchmark(
@@ -436,6 +469,15 @@ private final class Driver {
         }
     }
 
+    func flags(_ flags: NSEvent.ModifierFlags) {
+        let event = NSEvent.keyEvent(
+            with: .flagsChanged, location: .zero, modifierFlags: flags,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56
+        )!
+        canvas.flagsChanged(with: event)
+    }
+
     func keyDown(_ key: EditorKey) {
         guard let event = keyEvent(key) else { return }
         canvas.keyDown(with: event)
@@ -473,6 +515,8 @@ private final class Driver {
         case .returnKey: characters = "\r"
         case .escape: characters = "\u{1b}"
         case .backspace, .forwardDelete: characters = "\u{7f}"
+        case .comma: characters = ","
+        case .period: characters = "."
         default: characters = ""
         }
         return NSEvent.keyEvent(
@@ -514,6 +558,8 @@ private final class Driver {
         case .arrowRight: return 124
         case .arrowDown: return 125
         case .arrowUp: return 126
+        case .comma: return 43
+        case .period: return 47
         }
     }
 }

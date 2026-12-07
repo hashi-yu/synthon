@@ -136,9 +136,9 @@ final class CanvasNSView: NSView {
 
         cheatLabel.stringValue = """
         Click canvas: place ring   ·   Drag: zigzag chain   ·   Type a name: skeleton
-        Atom: letters replace, Space/=/ # grows, ← → turn, Delete erases
-        Bond click: order   ·   drag / ← →: angle, ⇧← →: length   ·   ring: aromatize   ·   Skeleton: Tab
-        ⌥drag: duplicate molecule   ·   ⌘drag: move molecule   ·   Middle-drag: pan
+        Atom: click puts the caret · letters replace · Space/=/ # grows · arrows move the caret · Delete erases
+        Bond click: order   ·   drag / , .: angle, ⇧, .: length   ·   ring: aromatize   ·   Skeleton: Tab
+        ⌥drag: duplicate molecule   ·   ⌘drag: move molecule   ·   Middle-drag: pan   ·   ⇧ shows the → handle
         ⌘Z / ⇧⌘Z undo / redo   ·   Esc cancels   ·   Return commits typed input
         """
         cheatLabel.font = Theme.font(size: 11.5)
@@ -249,6 +249,7 @@ final class CanvasNSView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let world = worldPoint(event)
+        editor.shiftHeld = event.modifierFlags.contains(.shift)
         let hit = Editor.hit(editor, at: world, zoom: Double(zoom))
         switch hit {
         case .reactionHandle(let molecule):
@@ -333,6 +334,11 @@ final class CanvasNSView: NSView {
         editor.pointer = Point2D(x: -999, y: -999)
         editor.hover = .none
         refresh()
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        send(.modifiers(modifiers(event)))
+        super.flagsChanged(with: event)
     }
 
     override func scrollWheel(with event: NSEvent) {
