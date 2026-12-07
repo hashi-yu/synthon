@@ -305,18 +305,9 @@ extension CanvasNSView {
             drawTypedHead(atom: atom, head: head)
             drawTypedChain(atom: atom, head: head, points: points)
             drawTypedAlternatives(alternatives)
-        case .skeleton(let atom, let core, _, let wherePoints, let points, let alternatives, _, let head, _, let position):
+        case .skeleton(let atom, let core, _, let wherePoints, let points, let alternatives, _, let head, _, _):
             drawTypedHead(atom: atom, head: head)
             drawTypedChain(atom: atom, head: head, points: points)
-            if let position, let at = points.last?.point ?? atomPosition(atom) {
-                drawText(
-                    "\(position) 位",
-                    at: Point2D(x: at.x + 9, y: at.y - 13),
-                    size: 12,
-                    color: Theme.cobalt,
-                    centered: false
-                )
-            }
             drawGhostSkeleton(core, positions: wherePoints)
             drawTypedAlternatives(alternatives)
         }
@@ -538,7 +529,7 @@ extension CanvasNSView {
     // MARK: - Utilities
 
     /// The compound number sits below the molecule and everything the typed
-    /// preview adds to it, so it stays clear of the preview's labels and locant.
+    /// preview adds to it, so it stays clear of the preview's labels.
     private func layoutAroundPreview() -> SchemeLayout {
         var layout = schemeLayout
         let atom: AtomID
