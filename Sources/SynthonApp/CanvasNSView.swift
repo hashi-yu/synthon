@@ -70,9 +70,9 @@ final class CanvasNSView: NSView {
 
     override func layout() {
         super.layout()
-        hudStack.layoutSubtreeIfNeeded()
-        let fitting = hudStack.fittingSize
-        let width = min(bounds.width - 32, max(600, fitting.width + 8))
+        // The bar has a fixed width. A status string must never change where
+        // the buttons sit; the label takes whatever room is left and truncates.
+        let width = min(bounds.width - 32, 600)
         hud.frame = NSRect(x: (bounds.width - width) / 2, y: 14, width: width, height: 42)
         hudStack.frame = NSRect(x: 4, y: 4, width: width - 8, height: 34)
         let cheatWidth = min(820, bounds.width - 32)
@@ -99,6 +99,7 @@ final class CanvasNSView: NSView {
         hudStack.orientation = .horizontal
         hudStack.alignment = .centerY
         hudStack.spacing = 6
+        hudStack.distribution = .fill
         hudStack.edgeInsets = NSEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
         hud.addSubview(hudStack)
 
@@ -106,6 +107,7 @@ final class CanvasNSView: NSView {
         brand.font = Theme.boldFont(size: 13)
         brand.textColor = Theme.cobalt
         brand.setContentHuggingPriority(.required, for: .horizontal)
+        brand.setContentCompressionResistancePriority(.required, for: .horizontal)
         hudStack.addArrangedSubview(brand)
 
         hudStack.addArrangedSubview(makeHUDButton("Undo", action: #selector(undo(_:))))
@@ -120,8 +122,9 @@ final class CanvasNSView: NSView {
         feedbackLabel.font = Theme.font(size: 11)
         feedbackLabel.textColor = Theme.slate
         feedbackLabel.lineBreakMode = .byTruncatingTail
+        feedbackLabel.maximumNumberOfLines = 1
         feedbackLabel.alignment = .right
-        feedbackLabel.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        feedbackLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         feedbackLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         hudStack.addArrangedSubview(feedbackLabel)
 
@@ -152,6 +155,8 @@ final class CanvasNSView: NSView {
         button.isBordered = false
         button.focusRingType = .none
         button.attributedTitle = hudTitle(title, color: Theme.ink)
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
         return button
     }
 

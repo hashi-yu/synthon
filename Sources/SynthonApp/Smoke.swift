@@ -47,6 +47,7 @@ enum SmokeRunner {
         passed = runPlacementCheck() && passed
         passed = runRolloverCheck() && passed
         passed = runShiftHandleCheck() && passed
+        passed = runToolbarCheck() && passed
         print(passed ? "SMOKE PASS" : "SMOKE FAIL")
         return passed ? 0 : 1
     }
@@ -299,6 +300,8 @@ enum SmokeRunner {
             }
         }
         let canvas = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 760))
+        let window = NSWindow(contentRect: canvas.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = canvas
         canvas.layoutSubtreeIfNeeded()
         let driver = Driver(canvas)
         driver.click(250, 300)
@@ -311,12 +314,66 @@ enum SmokeRunner {
         driver.move(frame.midX * zoom + Double(canvas.pan.x), frame.midY * zoom + Double(canvas.pan.y))
         let isHandle = { if case .reactionHandle = canvas.editor.hover { return true } else { return false } }
         check(!isHandle(), "handle shown before Shift")
+        let region = NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height)
+        func handlePixels() -> Data? {
+            guard let image = canvas.bitmapImageRepForCachingDisplay(in: region),
+                  let bytes = image.bitmapData else { return nil }
+            canvas.cacheDisplay(in: region, to: image)
+            return Data(bytes: bytes, count: image.bytesPerRow * image.pixelsHigh)
+        }
+        guard let hidden = handlePixels() else { return false }
         driver.flags([.shift])
         check(isHandle(), "Shift down with a still pointer left hover \(canvas.editor.hover)")
+        check(handlePixels() != hidden, "Shift did not draw the idle handle")
         driver.flags([])
         check(!isHandle(), "Shift up with a still pointer kept the handle")
+        driver.type("p")
+        guard case .naming = canvas.editor.mode, let naming = handlePixels() else { return false }
+        driver.flags([.shift])
+        check(handlePixels() == naming, "Shift drew the handle during naming")
         print("SMOKE shift handle: Shift down and up update the handle without a pointer move")
         return ok
+    }
+
+    /// Status texts of different lengths in turn, across resizes that set the
+    /// canvas frame before the window size. Every button keeps its full title
+    /// and, at a given width, the same frame whatever the status says.
+    private static func runToolbarCheck() -> Bool {
+        let canvas = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 1280, height: 820))
+        let window = NSWindow(contentRect: canvas.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = canvas
+        window.layoutIfNeeded()
+        guard let stack = canvas.subviews.flatMap(\.subviews).compactMap({ $0 as? NSStackView }).first,
+              let status = stack.arrangedSubviews.last as? NSTextField else {
+            print("SMOKE FAIL toolbar: missing status field")
+            return false
+        }
+        let buttons = stack.arrangedSubviews.compactMap { $0 as? NSButton }
+        let messages = ["", "Type at the caret", String(repeating: "Long status ", count: 40)]
+        var reference: [Int: [NSRect]] = [:]
+        for width in [1280, 900, 1600, 1280, 900, 1600] {
+            let size = NSSize(width: width, height: 820)
+            canvas.frame = NSRect(origin: .zero, size: size)
+            window.setContentSize(size)
+            window.layoutIfNeeded()
+            for index in [0, 1, 2, 1, 0, 2, 0] {
+                status.stringValue = messages[index]
+                window.layoutIfNeeded()
+                canvas.layoutSubtreeIfNeeded()
+                for button in buttons where button.bounds.width + 0.5 < button.intrinsicContentSize.width {
+                    print("SMOKE FAIL toolbar: clipped \(button.title) to \(button.bounds.width) at width \(width)")
+                    return false
+                }
+                let frames = buttons.map { $0.convert($0.bounds, to: canvas) }
+                if let expected = reference[width], expected != frames {
+                    print("SMOKE FAIL toolbar: changing status moved a button at width \(width)")
+                    return false
+                }
+                reference[width] = frames
+            }
+        }
+        print("SMOKE toolbar: button frames and titles fit across status changes and resizes")
+        return true
     }
 
     // MARK: - Check and export

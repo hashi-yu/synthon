@@ -69,7 +69,7 @@ Rules that apply across the table:
 - A new bond from an atom that already has siblings avoids them by at least 50° and takes the roomiest direction.
 - A bond still in the preview already counts against the hydrogen count shown at the atom it grows from.
 - `,` and `.` turn the bond that leads to the run's caret. Outside a run they turn the bond under the pointer by 1°; with `Shift` they change its length by 1 pt; with `Option` they keep the direction beyond. The arrow keys no longer turn or resize anything.
-- `Tab` on a skeleton name steps through its forms and skips forms that look the same. Anywhere else, `Tab` and `Shift`+`Tab` do nothing, and focus stays on the canvas. The forms are the text label where one exists, then each attachment position in locant order. A position number shows only where the skeleton has a locant table; benzene has none. `ph` comes out as the text `Ph` first. `py`, `naph`, `benzene`, `pyridine`, and `naphthalene` come out as the ring first and offer the text `Py`, `Naph`, or `Ph` after the positions.
+- `Tab` on a skeleton name steps through its forms and skips forms that look the same. Anywhere else, `Tab` and `Shift`+`Tab` do nothing, and focus stays on the canvas. The forms are the text label where one exists, then each attachment position in locant order. The attachment atom is marked by the ring; no position number is shown. `ph` comes out as the text `Ph` first. `py`, `naph`, `benzene`, `pyridine`, and `naphthalene` come out as the ring first and offer the text `Py`, `Naph`, or `Ph` after the positions.
 - Skeleton names: `benzene`, `pyridine` or `py`, `pyrrole`, `furan`, `thiophene`, `imidazole`, `naphthalene` or `naph`, `indole`, `quinoline`.
 
 ## Geometry
@@ -114,7 +114,7 @@ A label is a list of tokens, such as `O` `Me`, or `C` `O` `2` `Et`. The tokenize
 
 These remain from Phase 0 and are reworked in roadmap Phase 3.
 
-- The `→` handle is drawn, and takes clicks, only while `Shift` is held and the pointer is over that molecule or the handle. The hit test returns it only while it is drawn, so it no longer blocks a stamp placed right of a molecule.
+- The `→` handle is drawn, and takes clicks, only while `Shift` is held and the pointer is over that molecule or the handle. While a typed run, a skeleton name, a pen, a molecule move or copy, or a bond adjustment is in progress it is neither drawn nor hit. The hit test returns it only while it is drawn, so it no longer blocks a stamp placed right of a molecule.
 - Dragging the `→` handle creates a reaction arrow and an inherited copy that keeps lineage IDs. While it is drawn, the handle takes hit priority over the ring preview.
 - Clicking an arrow opens the reagent editor. Arrow length and later positions follow the reagent text.
 - Scheme layout moves molecule origins only. A molecule that is not part of a reaction stays where the user put it.

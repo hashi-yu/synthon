@@ -8,12 +8,13 @@ public enum Editor {
             at: point,
             zoom: max(zoom, 0.01),
             placement: state.placement,
-            shiftHeld: state.shiftHeld
+            shiftHeld: state.reactionHandleVisible
         )
     }
 
     public static func handle(_ event: EditorEvent, state: inout EditorState, zoom: Double) {
         let scale = max(zoom, 0.01)
+        let handleWasVisible = state.reactionHandleVisible
         switch event {
         case .pointerDown(let point, let button, let modifiers):
             pointerDown(point, button, modifiers, &state, scale)
@@ -46,6 +47,22 @@ public enum Editor {
             redo(&state, scale)
         case .clear:
             clear(&state, scale)
+        }
+
+        // A press or a held gesture keeps hover on its target. Otherwise hover
+        // follows the handle when it shows or hides.
+        let handleVisible = state.reactionHandleVisible
+        if handleVisible != handleWasVisible, state.gesture == nil, state.pointer.x > -900 {
+            switch state.mode {
+            case .pressing:
+                break
+            default:
+                if handleVisible {
+                    state.hover = hit(state, at: state.pointer, zoom: scale)
+                } else if case .reactionHandle = state.hover {
+                    state.hover = hit(state, at: state.pointer, zoom: scale)
+                }
+            }
         }
     }
 

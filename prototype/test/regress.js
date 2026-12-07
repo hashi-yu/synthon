@@ -793,15 +793,17 @@ await keys([' ','Enter']); s = await raw();
   await move(g0.x,g0.y); await p.keyboard.down('Alt'); await p.mouse.down(); await p.keyboard.up('Alt');
   await p.keyboard.press('Space'); s = await raw();
   await p.keyboard.press('Enter'); s = await raw(); const added = s.atoms[s.atoms.length-1];
+  const originalIds = new Set(s.atoms.map(a=>a.id));
   const returned = [s.atoms.length,s.bonds.length];
   await move(g0.x-14,g0.y+22); s = await raw(); const dragged = [s.atoms.length,s.bonds.length];
+  const copyBondsInternal = s.bonds.every(b=>originalIds.has(b.a)===originalIds.has(b.b));
   const atAdded = s.atoms.filter(a=>Math.round(a.x)===Math.round(added.x) && Math.round(a.y)===Math.round(added.y)).length;
   await p.mouse.up(); s = await raw();
   await undo(); s = await raw();
   ok('a held copy copies only the grabbed atoms and the bonds among them',
     returned[0]===3 && returned[1]===2 && dragged[0]===5 && dragged[1]===3
-      && atAdded===1 && s.atoms.length===2,
-    [returned,dragged,added,atAdded,s.atoms.length]); }
+      && copyBondsInternal && atAdded===1 && s.atoms.length===2,
+    [returned,dragged,copyBondsInternal,added,atAdded,s.atoms.length]); }
 } catch (e) { res.push('FAIL threw ' + String(e)); }
 if (errs.length > errSeen) res.push('FAIL page error after the last case ' + JSON.stringify(errs.slice(errSeen)));
 res.push('errors ' + JSON.stringify(errs));

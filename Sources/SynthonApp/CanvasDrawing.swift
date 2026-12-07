@@ -21,7 +21,7 @@ extension CanvasNSView {
                 showDiff: showDiff,
                 hovered: legacyHit(editor.hover),
                 hoveredMolecule: hoveredMolecule(),
-                showHandles: editor.shiftHeld,
+                showHandles: editor.reactionHandleVisible,
                 labelBackground: Theme.paper,
                 suppressedLabels: suppressed.map { [$0] } ?? []
             )
@@ -305,18 +305,9 @@ extension CanvasNSView {
             drawTypedHead(atom: atom, head: head)
             drawTypedChain(atom: atom, head: head, points: points)
             drawTypedAlternatives(alternatives)
-        case .skeleton(let atom, let core, _, let wherePoints, let points, let alternatives, _, let head, _, let position):
+        case .skeleton(let atom, let core, _, let wherePoints, let points, let alternatives, _, let head, _, _):
             drawTypedHead(atom: atom, head: head)
             drawTypedChain(atom: atom, head: head, points: points)
-            if let position, let at = points.last?.point ?? atomPosition(atom) {
-                drawText(
-                    "\(position) 位",
-                    at: Point2D(x: at.x + 9, y: at.y - 13),
-                    size: 12,
-                    color: Theme.cobalt,
-                    centered: false
-                )
-            }
             drawGhostSkeleton(core, positions: wherePoints)
             drawTypedAlternatives(alternatives)
         }
@@ -538,7 +529,7 @@ extension CanvasNSView {
     // MARK: - Utilities
 
     /// The compound number sits below the molecule and everything the typed
-    /// preview adds to it, so it stays clear of the preview's labels and locant.
+    /// preview adds to it, so it stays clear of the preview's labels.
     private func layoutAroundPreview() -> SchemeLayout {
         var layout = schemeLayout
         let atom: AtomID
@@ -584,9 +575,10 @@ extension CanvasNSView {
     }
 
     /// The handle shows only while Shift is held and the pointer is over a
-    /// molecule or its handle. It is what the hit test uses too.
+    /// molecule or its handle, and only when no input or gesture is in progress.
+    /// It is what the hit test uses too.
     private func hoveredMolecule() -> MoleculeID? {
-        guard editor.shiftHeld else { return nil }
+        guard editor.reactionHandleVisible else { return nil }
         for molecule in editor.document.molecules where !molecule.atoms.isEmpty {
             if molecule.boundingBox.contains(editor.pointer)
                 || DocumentEngine.reactionHandleFrame(for: molecule).contains(editor.pointer) {
