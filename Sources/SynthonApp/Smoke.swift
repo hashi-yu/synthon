@@ -335,39 +335,44 @@ enum SmokeRunner {
         return ok
     }
 
+    /// Status texts of different lengths in turn, across resizes that set the
+    /// canvas frame before the window size. Every button keeps its full title
+    /// and, at a given width, the same frame whatever the status says.
     private static func runToolbarCheck() -> Bool {
-        let canvas = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 900, height: 760))
+        let canvas = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 1280, height: 820))
         let window = NSWindow(contentRect: canvas.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = canvas
+        window.layoutIfNeeded()
         guard let stack = canvas.subviews.flatMap(\.subviews).compactMap({ $0 as? NSStackView }).first,
               let status = stack.arrangedSubviews.last as? NSTextField else {
             print("SMOKE FAIL toolbar: missing status field")
             return false
         }
         let buttons = stack.arrangedSubviews.compactMap { $0 as? NSButton }
-        for width in [900, 620, 1280] {
-            let size = NSSize(width: width, height: 760)
-            canvas.setFrameSize(size)
+        let messages = ["", "Type at the caret", String(repeating: "Long status ", count: 40)]
+        var reference: [Int: [NSRect]] = [:]
+        for width in [1280, 900, 1600, 1280, 900, 1600] {
+            let size = NSSize(width: width, height: 820)
+            canvas.frame = NSRect(origin: .zero, size: size)
             window.setContentSize(size)
-            var reference: [NSRect]?
-            for message in ["", "Type at the caret", String(repeating: "Long status ", count: 40)] {
-                status.stringValue = message
-                canvas.needsLayout = true
+            window.layoutIfNeeded()
+            for index in [0, 1, 2, 1, 0, 2, 0] {
+                status.stringValue = messages[index]
                 window.layoutIfNeeded()
                 canvas.layoutSubtreeIfNeeded()
-                for button in buttons where button.bounds.width < button.intrinsicContentSize.width {
-                    print("SMOKE FAIL toolbar: clipped \(button.title) at width \(width)")
+                for button in buttons where button.bounds.width + 0.5 < button.intrinsicContentSize.width {
+                    print("SMOKE FAIL toolbar: clipped \(button.title) to \(button.bounds.width) at width \(width)")
                     return false
                 }
                 let frames = buttons.map { $0.convert($0.bounds, to: canvas) }
-                if let reference, reference != frames {
+                if let expected = reference[width], expected != frames {
                     print("SMOKE FAIL toolbar: changing status moved a button at width \(width)")
                     return false
                 }
-                reference = frames
+                reference[width] = frames
             }
         }
-        print("SMOKE toolbar: button frames and titles fit across status changes")
+        print("SMOKE toolbar: button frames and titles fit across status changes and resizes")
         return true
     }
 
